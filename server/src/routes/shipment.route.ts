@@ -3,7 +3,7 @@ import { shipmentController } from "../controllers/shipment.controller";
 import {
   validate,
   authenticateMiddleware,
-  requireRole,
+  requirePermission,
 } from "../middlewares";
 
 import {
@@ -20,7 +20,7 @@ const router = Router();
 router.get(
   "/",
   authenticateMiddleware,
-  requireRole(["ADMIN", "STAFF"]),
+  requirePermission(["READ_SHIPMENT"]),
   (req, res, next) => shipmentController.getAllShipments(req, res, next)
 );
 
@@ -30,7 +30,7 @@ router.get(
 router.get(
   "/:id",
   authenticateMiddleware,
-  requireRole(["ADMIN", "STAFF", "CUSTOMER"]),
+  requirePermission(["READ_SHIPMENT"]),
   (req, res, next) => shipmentController.getShipmentById(req, res, next)
 );
 
@@ -40,7 +40,7 @@ router.get(
 router.post(
   "/",
   authenticateMiddleware,
-  requireRole(["ADMIN", "STAFF", "VENDOR"]),
+  requirePermission(["CREATE_SHIPMENT"]),
   validate(CreateShipmentSchema),
   (req, res, next) => shipmentController.createShipment(req, res, next)
 );
@@ -51,7 +51,7 @@ router.post(
 router.patch(
   "/:id",
   authenticateMiddleware,
-  requireRole(["ADMIN", "STAFF"]),
+  requirePermission(["UPDATE_SHIPMENT"]),
   validate(UpdateShipmentSchema),
   (req, res, next) => shipmentController.updateShipment(req, res, next)
 );
@@ -62,7 +62,7 @@ router.patch(
 router.delete(
   "/:id",
   authenticateMiddleware,
-  requireRole(["ADMIN"]),
+  requirePermission(["DELETE_SHIPMENT"]),
   validate(DeleteShipmentSchema),
   (req, res, next) => shipmentController.deleteShipment(req, res, next)
 );

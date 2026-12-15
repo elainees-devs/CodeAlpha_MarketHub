@@ -3,7 +3,7 @@ import { orderController } from "../controllers";
 import {
   authenticateMiddleware,
   validate,
-  requireRole,
+  requirePermission,
 } from "../middlewares";
 
 import {
@@ -59,7 +59,7 @@ router.post(
 router.patch(
   "/:id",
   authenticateMiddleware,
-  requireRole(["ADMIN,STAFF"]),
+  requirePermission(["UPDATE_ORDER"]),
 
   validate(UpdateOrderSchema),
   (req, res, next) => orderController.updateOrder(req, res, next)
@@ -80,7 +80,7 @@ router.patch(
 router.delete(
   "/:id",
   authenticateMiddleware,
-  requireRole(["ADMIN"]),
+  requirePermission(["DELETE_ORDER"]),
   validate(DeleteOrderSchema),
   (req, res, next) => orderController.deleteOrder(req, res, next)
 );

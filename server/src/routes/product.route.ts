@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { productController } from "../controllers/product.controller";
-import { validate , authenticateMiddleware, requireRole} from "../middlewares";
+import { validate, authenticateMiddleware, requirePermission } from "../middlewares";
 import {
   CreateProductSchema,
   UpdateProductSchema,
@@ -29,7 +29,7 @@ router.get("/:id", (req, res, next) =>
 router.post(
   "/",
   authenticateMiddleware,
-  requireRole(["VENDOR", "ADMIN", "STAFF"]),
+  requirePermission(["CREATE_PRODUCT"]),
   uploadProductImage.array("images", 5),
   validate(CreateProductSchema),
   (req, res, next) => productController.createProduct(req, res, next)
@@ -41,7 +41,7 @@ router.post(
 router.put(
   "/:id",
   authenticateMiddleware,
-  requireRole(["VENDOR", "ADMIN", "STAFF"]),
+  requirePermission(["UPDATE_PRODUCT"]),
   validate(UpdateProductSchema),
   (req, res, next) => productController.updateProduct(req, res, next)
 );
@@ -52,7 +52,7 @@ router.put(
 router.delete(
   "/:id",
   authenticateMiddleware,
-  requireRole(["VENDOR", "ADMIN", "STAFF"]),
+  requirePermission(["DELETE_PRODUCT"]),
   (req, res, next) => productController.deleteProduct(req, res, next)
 );
 
@@ -62,7 +62,7 @@ router.delete(
 router.post(
   "/:id/images",
   authenticateMiddleware,
-  requireRole(["VENDOR", "ADMIN", "STAFF"]),
+  requirePermission(["ADD_PRODUCT_IMAGE"]),
   uploadProductImage.array("images", 5),
   (req, res, next) => productController.addProductImages(req, res, next)
 );
@@ -73,7 +73,7 @@ router.post(
 router.patch(
   "/:productId/images/:imageId/main",
   authenticateMiddleware,
-  requireRole(["VENDOR", "ADMIN", "STAFF"]),
+  requirePermission(["UPDATE_PRODUCT"]),
   (req, res, next) => productController.setMainImage(req, res, next)
 );
 

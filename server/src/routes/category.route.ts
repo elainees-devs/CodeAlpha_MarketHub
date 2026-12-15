@@ -3,7 +3,7 @@ import { categoryController } from "../controllers";
 import {
   authenticateMiddleware,
   validate,
-  requireRole,
+  requirePermission,
 } from "../middlewares";
 
 import {
@@ -20,7 +20,7 @@ const router = Router();
 router.post(
   "/",
   authenticateMiddleware,
-  requireRole(["ADMIN", "SUPERADMIN", "STAFF"]),
+  requirePermission(["CREATE_CATEGORY"]),
   validate(CreateCategorySchema),
   (req, res, next) => categoryController.createCategory(req, res, next)
 );
@@ -49,7 +49,7 @@ router.get(
 router.patch(
   "/:id",
   authenticateMiddleware,
-  requireRole(["ADMIN", "SUPERADMIN", "STAFF"]),
+  requirePermission(["UPDATE_CATEGORY"]),
   validate(UpdateCategorySchema),
   (req, res, next) => categoryController.updateCategory(req, res, next)
 );
@@ -60,7 +60,7 @@ router.patch(
 router.delete(
   "/:id",
   authenticateMiddleware,
-  requireRole(["ADMIN", "SUPERADMIN"]),
+  requirePermission(["DELETE_CATEGORY"]),
   validate(DeleteCategorySchema),
   (req, res, next) => categoryController.deleteCategory(req, res, next)
 );

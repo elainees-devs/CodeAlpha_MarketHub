@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { subcategoryController } from "../controllers";
-import { validate } from "../middlewares";
+import { authenticateMiddleware, validate, requirePermission } from "../middlewares";
 import {
   CreateSubcategorySchema,
   UpdateSubcategorySchema,
@@ -28,6 +28,8 @@ router.get("/:id", (req, res, next) =>
 // =====================================================
 router.post(
   "/",
+  authenticateMiddleware,
+  requirePermission(["CREATE_CATEGORY"]),
   validate(CreateSubcategorySchema),
   (req, res, next) =>
     subcategoryController.createSubcategory(req, res, next)
@@ -38,6 +40,8 @@ router.post(
 // =====================================================
 router.put(
   "/:id",
+  authenticateMiddleware,
+  requirePermission(["UPDATE_CATEGORY"]),
   validate(UpdateSubcategorySchema),
   (req, res, next) =>
     subcategoryController.updateSubcategory(req, res, next)
@@ -46,7 +50,7 @@ router.put(
 // =====================================================
 // DELETE SUBCATEGORY (SOFT DELETE)
 // =====================================================
-router.delete("/:id", (req, res, next) =>
+router.delete("/:id", authenticateMiddleware, requirePermission(["DELETE_CATEGORY"]), (req, res, next) =>
   subcategoryController.deleteSubcategory(req, res, next)
 );
 

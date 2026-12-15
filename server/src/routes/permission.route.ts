@@ -3,7 +3,7 @@ import { permissionController } from "../controllers";
 import {
   authenticateMiddleware,
   validate,
-  requireRole,
+  requirePermission,
 } from "../middlewares";
 
 import {
@@ -40,7 +40,7 @@ router.get(
 router.post(
   "/",
   authenticateMiddleware,
-  requireRole(["ADMIN", "SUPERADMIN"]),
+  requirePermission(["MANAGE_PERMISSIONS"]),
   validate(CreatePermissionSchema),
   (req, res, next) => permissionController.createPermission(req, res, next)
 );
@@ -51,7 +51,7 @@ router.post(
 router.patch(
   "/:id",
   authenticateMiddleware,
-  requireRole(["ADMIN", "SUPERADMIN"]),
+  requirePermission(["MANAGE_PERMISSIONS"]),
   validate(UpdatePermissionSchema),
   (req, res, next) => permissionController.updatePermission(req, res, next)
 );
@@ -62,7 +62,7 @@ router.patch(
 router.delete(
   "/:id",
   authenticateMiddleware,
-  requireRole(["SUPERADMIN"]),
+  requirePermission(["MANAGE_PERMISSIONS"]),
   validate(DeletePermissionSchema),
   (req, res, next) => permissionController.deletePermission(req, res, next)
 );

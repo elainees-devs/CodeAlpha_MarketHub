@@ -3,7 +3,7 @@ import { orderController } from "../controllers";
 import {
   authenticateMiddleware,
   validate,
-  requireRole,
+  requirePermission,
 } from "../middlewares";
 
 import {
@@ -32,6 +32,7 @@ router.get(
 router.post(
   "/",
   authenticateMiddleware,
+  requirePermission(["CREATE_ORDER"]),
   validate(CreateOrderSchema),
   (req, res, next) => orderController.createBaseOrder(req, res, next)
 );
@@ -40,6 +41,7 @@ router.post(
 router.post(
   "/checkout",
   authenticateMiddleware,
+  requirePermission(["CREATE_ORDER"]),
   validate(CreateOrderSchema),
   (req, res, next) => orderController.placeOrder(req, res, next)
 );
@@ -48,7 +50,7 @@ router.post(
 router.patch(
   "/:id",
   authenticateMiddleware,
-  requireRole(["ADMIN", "STAFF"]),
+  requirePermission(["UPDATE_ORDER"]),
   validate(UpdateOrderSchema),
   (req, res, next) => orderController.updateOrder(req, res, next)
 );
@@ -57,6 +59,7 @@ router.patch(
 router.patch(
   "/:id/cancel",
   authenticateMiddleware,
+  requirePermission(["CANCEL_ORDER"]),
   (req, res, next) => orderController.cancelOrder(req, res, next)
 );
 
@@ -64,7 +67,7 @@ router.patch(
 router.delete(
   "/:id",
   authenticateMiddleware,
-  requireRole(["ADMIN"]),
+  requirePermission(["DELETE_ORDER"]),
   validate(DeleteOrderSchema),
   (req, res, next) => orderController.deleteOrder(req, res, next)
 );

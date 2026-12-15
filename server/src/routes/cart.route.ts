@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { cartItemController } from "../controllers";
-import { authenticateMiddleware, validate } from "../middlewares";
+import { authenticateMiddleware, validate, requirePermission } from "../middlewares";
 import {
   CreateCartItemSchema,
   UpdateCartItemSchema,
@@ -14,6 +14,7 @@ const router = Router();
 router.post(
   "/items",
   authenticateMiddleware,
+  requirePermission(["UPDATE_CART"]),
   validate(CreateCartItemSchema),
   (req, res, next) => cartItemController.addItem(req, res, next)
 );
@@ -24,6 +25,7 @@ router.post(
 router.get(
   "/cart/:cart_id",
   authenticateMiddleware,
+  requirePermission(["VIEW_CART"]),
   (req, res, next) => cartItemController.getCartItems(req, res, next)
 );
 
@@ -42,6 +44,7 @@ router.get(
 router.patch(
   "/:item_id",
   authenticateMiddleware,
+  requirePermission(["UPDATE_CART"]),
   validate(UpdateCartItemSchema),
   (req, res, next) => cartItemController.updateQuantity(req, res, next)
 );
@@ -52,6 +55,7 @@ router.patch(
 router.delete(
   "/:item_id",
   authenticateMiddleware,
+  requirePermission(["UPDATE_CART"]),
   (req, res, next) => cartItemController.removeItem(req, res, next)
 );
 
@@ -61,6 +65,7 @@ router.delete(
 router.delete(
   "/cart/:cart_id/clear",
   authenticateMiddleware,
+  requirePermission(["UPDATE_CART"]),
   (req, res, next) => cartItemController.clearCart(req, res, next)
 );
 

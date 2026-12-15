@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { paymentController } from "../controllers";
-import { validate, authenticateMiddleware, requireRole } from "../middlewares";
+import { validate, authenticateMiddleware, requirePermission } from "../middlewares";
 import {
   CreatePaymentSchema,
   UpdatePaymentSchema,
@@ -14,7 +14,7 @@ const router = Router();
 router.get(
   "/:id",
   authenticateMiddleware,
-  requireRole(["ADMIN", "STAFF"]),
+  requirePermission(["VIEW_PAYMENTS"]),
   (req, res, next) => paymentController.getPaymentById(req, res, next)
 );
 
@@ -24,7 +24,7 @@ router.get(
 router.get(
   "/user/:user_id",
   authenticateMiddleware,
-  requireRole(["ADMIN", "STAFF"]),
+  requirePermission(["VIEW_PAYMENTS"]),
   (req, res, next) => paymentController.getUserPayments(req, res, next)
 );
 
@@ -34,6 +34,7 @@ router.get(
 router.post(
   "/order/:order_id",
   authenticateMiddleware,
+  requirePermission(["PROCESS_PAYMENT"]),
   validate(CreatePaymentSchema),
   (req, res, next) => paymentController.createPayment(req, res, next)
 );
@@ -44,6 +45,7 @@ router.post(
 router.patch(
   "/:id",
   authenticateMiddleware,
+  requirePermission(["PROCESS_PAYMENT"]),
   validate(UpdatePaymentSchema),
   (req, res, next) => paymentController.updatePayment(req, res, next)
 );
@@ -63,7 +65,7 @@ router.patch(
 router.delete(
   "/:id",
   authenticateMiddleware,
-  requireRole(["ADMIN"]),
+  requirePermission(["REFUND_PAYMENT"]),
   (req, res, next) => paymentController.deletePayment(req, res, next)
 );
 
