@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { auditLogController } from "../controllers";
-import { authenticateMiddleware, requirePermission } from "../middlewares";
+import { authenticateMiddleware, requireRole } from "../middlewares";
 
 const router = Router();
 
@@ -10,7 +10,7 @@ const router = Router();
 router.get(
   "/",
   authenticateMiddleware,
-  requirePermission(["VIEW_SYSTEM_LOGS"]),
+  requireRole(["ADMIN"]),
   (req, res, next) => auditLogController.getAllAuditLogs(req, res, next)
 );
 
@@ -20,7 +20,7 @@ router.get(
 router.get(
   "/:id",
   authenticateMiddleware,
-  requirePermission(["VIEW_SYSTEM_LOGS"]),
+  requireRole(["ADMIN"]),
   (req, res, next) => auditLogController.getAuditLogById(req, res, next)
 );
 

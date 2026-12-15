@@ -3,7 +3,7 @@ import { discountController } from "../controllers";
 import {
   authenticateMiddleware,
   validate,
-  requirePermission,
+  requireRole,
 } from "../middlewares";
 
 import {
@@ -41,7 +41,7 @@ router.get(
 router.post(
   "/",
   authenticateMiddleware,
-  requirePermission(["CREATE_DISCOUNT"]),
+  requireRole(["ADMIN", "SUPERADMIN", "STAFF"]),
   validate(CreateDiscountSchema),
   (req, res, next) => discountController.createDiscount(req, res, next)
 );
@@ -52,7 +52,7 @@ router.post(
 router.put(
   "/:id",
   authenticateMiddleware,
-  requirePermission(["UPDATE_DISCOUNT"]),
+  requireRole(["ADMIN", "SUPERADMIN", "STAFF"]),
   validate(UpdateDiscountSchema),
   (req, res, next) => discountController.updateDiscount(req, res, next)
 );
@@ -63,7 +63,7 @@ router.put(
 router.delete(
   "/:id",
   authenticateMiddleware,
-  requirePermission(["DELETE_DISCOUNT"]),
+  requireRole(["ADMIN", "SUPERADMIN"]),
   validate(DeleteDiscountIdParamSchema),
   (req, res, next) => discountController.deleteDiscount(req, res, next)
 );
@@ -74,7 +74,7 @@ router.delete(
 router.patch(
   "/:id/toggle",
   authenticateMiddleware,
-  requirePermission(["UPDATE_DISCOUNT"]),
+  requireRole(["ADMIN", "SUPERADMIN", "STAFF"]),
   validate(DiscountIdParamSchema),
   (req, res, next) => discountController.toggleDiscountStatus(req, res, next)
 );

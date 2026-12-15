@@ -3,7 +3,6 @@ import { cartItemController } from "../controllers";
 import {
   authenticateMiddleware,
   validate,
-  requirePermission,
 } from "../middlewares";
 
 import {
@@ -21,7 +20,6 @@ const router = Router();
 router.post(
   "/",
   authenticateMiddleware,
-  requirePermission(["UPDATE_CART"]),
   validate(CreateCartItemSchema),
   (req, res, next) => cartItemController.addItem(req, res, next)
 );
@@ -32,7 +30,6 @@ router.post(
 router.get(
   "/cart/:cart_id",
   authenticateMiddleware,
-  requirePermission(["VIEW_CART"]),
   (req, res, next) => cartItemController.getCartItems(req, res, next)
 );
 
@@ -51,7 +48,6 @@ router.get(
 router.patch(
   "/:id",
   authenticateMiddleware,
-  requirePermission(["UPDATE_CART"]),
   validate(UpdateCartItemSchema),
   (req, res, next) => cartItemController.updateQuantity(req, res, next)
 );

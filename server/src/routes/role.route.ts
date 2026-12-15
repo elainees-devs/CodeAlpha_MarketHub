@@ -1,10 +1,16 @@
 import { Router } from "express";
 import { roleController } from "../controllers";
-import { authenticateMiddleware, validate, requirePermission } from "../middlewares";
 import {
+  authenticateMiddleware,
+  requirePermission,
+  validate,
+} from "../middlewares";
+import {
+  AssignUserRoleSchema,
   CreateRoleSchema,
-  UpdateRoleSchema,
   DeleteRoleSchema,
+  RemoveUserRoleSchema,
+  UpdateRoleSchema,
 } from "../schemas";
 
 const router = Router();
@@ -12,15 +18,21 @@ const router = Router();
 // =====================================================
 // GET ALL ROLES
 // =====================================================
-router.get("/", authenticateMiddleware, requirePermission(["MANAGE_ROLES"]), (req, res, next) =>
-  roleController.getAllRoles(req, res, next)
+router.get(
+  "/",
+  authenticateMiddleware,
+  requirePermission(["MANAGE_ROLES"]),
+  (req, res, next) => roleController.getAllRoles(req, res, next)
 );
 
 // =====================================================
 // GET ROLE BY ID
 // =====================================================
-router.get("/:id", authenticateMiddleware, requirePermission(["MANAGE_ROLES"]), (req, res, next) =>
-  roleController.getRoleById(req, res, next)
+router.get(
+  "/:id",
+  authenticateMiddleware,
+  requirePermission(["MANAGE_ROLES"]),
+  (req, res, next) => roleController.getRoleById(req, res, next)
 );
 
 // =====================================================
@@ -59,15 +71,23 @@ router.delete(
 // =====================================================
 // ASSIGN ROLE TO USER
 // =====================================================
-router.post("/assign", authenticateMiddleware, requirePermission(["UPDATE_USER_ROLE"]), (req, res, next) =>
-  roleController.assignRoleToUser(req, res, next)
+router.post(
+  "/assign",
+  authenticateMiddleware,
+  requirePermission(["MANAGE_ROLES"]),
+  validate(AssignUserRoleSchema),
+  (req, res, next) => roleController.assignRoleToUser(req, res, next)
 );
 
 // =====================================================
 // REMOVE ROLE FROM USER
 // =====================================================
-router.post("/remove", authenticateMiddleware, requirePermission(["UPDATE_USER_ROLE"]), (req, res, next) =>
-  roleController.removeRoleFromUser(req, res, next)
+router.post(
+  "/remove",
+  authenticateMiddleware,
+  requirePermission(["MANAGE_ROLES"]),
+  validate(RemoveUserRoleSchema),
+  (req, res, next) => roleController.removeRoleFromUser(req, res, next)
 );
 
 export default router;

@@ -2,8 +2,8 @@ import { Router } from "express";
 import { permissionController } from "../controllers";
 import {
   authenticateMiddleware,
-  validate,
   requirePermission,
+  validate,
 } from "../middlewares";
 
 import {
@@ -22,6 +22,7 @@ const router = Router();
 router.get(
   "/",
   authenticateMiddleware,
+  requirePermission(["MANAGE_PERMISSIONS"]),
   (req, res, next) => permissionController.getAllPermissions(req, res, next)
 );
 
@@ -31,6 +32,7 @@ router.get(
 router.get(
   "/:id",
   authenticateMiddleware,
+  requirePermission(["MANAGE_PERMISSIONS"]),
   (req, res, next) => permissionController.getPermissionById(req, res, next)
 );
 

@@ -101,7 +101,7 @@ export async function getUserPermissions(userId: number): Promise<string[]> {
     return Array.from(allPermissions);
   } catch (error) {
     console.error(`Error fetching permissions for user ${userId}:`, error);
-    throw new ApiError(500, "Unable to verify user permissions");
+    return [];
   }
 }
 
@@ -139,7 +139,7 @@ export const checkResourcePermission = (
       }
 
       // Build permission name: ACTION_RESOURCE (e.g., DELETE_PRODUCT)
-      const permissionName = `${action.toUpperCase()}_${resourceType.toUpperCase()}`;
+      const permissionName = `${action}_${resourceType}`;
 
       // Get user's permissions
       const userPermissions = await getUserPermissions(user.id);

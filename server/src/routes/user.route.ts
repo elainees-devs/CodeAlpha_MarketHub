@@ -3,7 +3,7 @@ import { userController } from "../controllers";
 import {
   authenticateMiddleware,
   validate,
-  requirePermission,
+  requireRole,
 } from "../middlewares";
 
 import { UpdateUserSchema } from "../schemas/user.schema";
@@ -16,7 +16,7 @@ const router = Router();
 router.get(
   "/",
   authenticateMiddleware,
-  requirePermission(["VIEW_USERS"]),
+  requireRole(["ADMIN"]),
   (req, res, next) => userController.getAllUsers(req, res, next)
 );
 
@@ -35,7 +35,7 @@ router.get(
 router.get(
   "/email/:email",
   authenticateMiddleware,
-  requirePermission(["READ_USER"]),
+  requireRole(["ADMIN"]),
   (req, res, next) => userController.getUserByEmail(req, res, next)
 );
 
@@ -45,7 +45,6 @@ router.get(
 router.patch(
   "/:id",
   authenticateMiddleware,
-  requirePermission(["UPDATE_USER"]),
   validate(UpdateUserSchema),
   (req, res, next) => userController.updateUser(req, res, next)
 );
@@ -56,7 +55,7 @@ router.patch(
 router.delete(
   "/:id",
   authenticateMiddleware,
-  requirePermission(["DELETE_USER"]),
+  requireRole(["ADMIN"]),
   (req, res, next) => userController.deleteUser(req, res, next)
 );
 

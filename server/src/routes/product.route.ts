@@ -1,6 +1,10 @@
 import { Router } from "express";
 import { productController } from "../controllers/product.controller";
-import { validate, authenticateMiddleware, requirePermission } from "../middlewares";
+import {
+  authenticateMiddleware,
+  requirePermission,
+  validate,
+} from "../middlewares";
 import {
   CreateProductSchema,
   UpdateProductSchema,
