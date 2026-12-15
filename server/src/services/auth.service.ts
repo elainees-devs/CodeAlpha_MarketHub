@@ -139,7 +139,9 @@ class AuthService {
   // =====================================================
   // REFRESH TOKEN
   // =====================================================
-  async refreshToken(user_id: number): Promise<UserResponse> {
+  async refreshToken(
+    user_id: number
+  ): Promise<UserResponse & { token: string }> {
     const user = await prisma.users.findUnique({
       where: { id: user_id },
       include: this.userInclude,
@@ -154,7 +156,41 @@ class AuthService {
       throw new ApiError(403, "Cannot refresh token for deleted account");
     }
 
-    return mapAuthUserResponse(user as unknown as AuthEntity);
+    // Generate new JWT token
+    const userResponse = mapAuthUserResponse(user as unknown as AuthEntity);
+    const newToken = generateToken({
+      id: user.id,
+      email: user.email,
+      roles: userResponse.roles,
+    });
+
+    // Store refresh token in database for tracking and revocation
+    // Calculate expiration (24 hours from now)
+    const expiresAt = new Date();
+    expiresAt.setHours(expiresAt.getHours() + 24);
+
+    await prisma.refresh_tokens.create({
+      data: {
+        token: newToken,
+        user_id: user.id,
+        expires_at: expiresAt,
+      },
+    });
+
+    return {
+      ...userResponse,
+      token: newToken,
+    };
+  }
+
+  // =====================================================
+  // LOGOUT USER
+  // =====================================================
+  async logout(user_id: number): Promise<void> {
+    // Revoke all refresh tokens for this user
+    await prisma.refresh_tokens.deleteMany({
+      where: { user_id },
+    });
   }
 }
 

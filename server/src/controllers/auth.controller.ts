@@ -105,13 +105,19 @@ class AuthController {
     try {
       const userId = (req as any).user!.id;
 
-      const user = await authService.refreshToken(userId);
+      const result = await authService.refreshToken(userId);
 
       return res.status(200).json({
         success: true,
         message: "Token refreshed successfully",
         data: {
-          user,
+          user: {
+            id: result.id,
+            name: result.name,
+            email: result.email,
+            roles: result.roles,
+          },
+          token: result.token,
         },
       });
     } catch (error) {
@@ -125,13 +131,55 @@ class AuthController {
   async verifyToken(req: Request, res: Response, next: NextFunction) {
     try {
       const data: VerifyTokenInput = req.body;
+      const { token } = data;
+
+      // Extract payload by using the middleware logic
+      // For public endpoint, we need to verify manually
+      const decoded = require("jsonwebtoken").verify(
+        token,
+        process.env.JWT_SECRET
+      );
+
+      if (!decoded) {
+        return res.status(401).json({
+          success: false,
+          message: "Invalid or expired token",
+        });
+      }
 
       return res.status(200).json({
         success: true,
         message: "Token is valid",
         data: {
-          token: data.token,
+          valid: true,
+          payload: {
+            id: decoded.id,
+            email: decoded.email,
+            roles: decoded.roles,
+            jti: decoded.jti,
+          },
         },
+      });
+    } catch (error) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid or expired token",
+      });
+    }
+  }
+
+  // =====================================================
+  // LOGOUT
+  // =====================================================
+  async logout(req: Request, res: Response, next: NextFunction) {
+    try {
+      const userId = (req as any).user!.id;
+
+      await authService.logout(userId);
+
+      return res.status(200).json({
+        success: true,
+        message: "Logged out successfully",
       });
     } catch (error) {
       next(error);

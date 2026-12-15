@@ -7,6 +7,11 @@ import {
   verifyTokenSchema,
 } from "../schemas/auth.schema";
 import { validate, authenticateMiddleware } from "../middlewares";
+import {
+  loginLimiter,
+  tokenRefreshLimiter,
+  passwordChangeLimiter,
+} from "../middlewares/rateLimiter.middleware";
 
 const router = Router();
 
@@ -20,8 +25,12 @@ router.post("/register", validate(RegisterSchema), (req, res, next) =>
 );
 
 // LOGIN
-router.post("/login", validate(LoginSchema), (req, res, next) =>
-  authController.login(req, res, next),
+router.post(
+  "/login",
+  loginLimiter,
+  validate(LoginSchema),
+  (req, res, next) =>
+    authController.login(req, res, next),
 );
 
 // VERIFY TOKEN (optional public utility)
@@ -42,13 +51,26 @@ router.get("/me", authenticateMiddleware, (req, res, next) =>
 router.patch(
   "/change-password",
   authenticateMiddleware,
+  passwordChangeLimiter,
   validate(ChangePasswordSchema),
   (req, res, next) => authController.changePassword(req, res, next),
 );
 
 // REFRESH TOKEN
-router.post("/refresh", (req, res, next) =>
-  authController.refreshToken(req, res, next),
+router.post(
+  "/refresh",
+  authenticateMiddleware,
+  tokenRefreshLimiter,
+  (req, res, next) =>
+    authController.refreshToken(req, res, next),
+);
+
+// LOGOUT
+router.post(
+  "/logout",
+  authenticateMiddleware,
+  (req, res, next) =>
+    authController.logout(req, res, next),
 );
 
 export default router;

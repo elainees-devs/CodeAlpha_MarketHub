@@ -13,6 +13,10 @@ jest.mock('../utils', () => {
         create: jest.fn(),
         update: jest.fn(),
       },
+      refresh_tokens: {
+        create: jest.fn(),
+        deleteMany: jest.fn(),
+      },
     },
     generateToken: jest.fn().mockReturnValue('mock-jwt-token'),
   };
@@ -270,6 +274,174 @@ describe('Auth Service - Step 1 Security Tests', () => {
 
       // Verify create was not called
       expect(prisma.users.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('refreshToken() - Step 3 Token Rotation', () => {
+    it('should generate new token on refresh', async () => {
+      const mockUser = {
+        id: 1,
+        name: 'Test User',
+        email: 'test@example.com',
+        deleted_at: null,
+        user_roles: [{ roles: { id: 2, name: 'CUSTOMER' } }],
+      };
+
+      (prisma.users.findUnique as jest.Mock).mockResolvedValue(mockUser);
+      (prisma.refresh_tokens.create as jest.Mock).mockResolvedValue({});
+
+      const result = await authService.refreshToken(1);
+
+      expect(result).toHaveProperty('token');
+      expect(result.token).toBe('mock-jwt-token');
+    });
+
+    it('should include user data in refresh response', async () => {
+      const mockUser = {
+        id: 42,
+        name: 'John Doe',
+        email: 'john@example.com',
+        deleted_at: null,
+        user_roles: [{ roles: { id: 2, name: 'CUSTOMER' } }],
+      };
+
+      (prisma.users.findUnique as jest.Mock).mockResolvedValue(mockUser);
+      (prisma.refresh_tokens.create as jest.Mock).mockResolvedValue({});
+
+      const result = await authService.refreshToken(42);
+
+      expect(result.id).toBe(42);
+      expect(result.name).toBe('John Doe');
+      expect(result.email).toBe('john@example.com');
+    });
+
+    it('should store refresh token in database', async () => {
+      const mockUser = {
+        id: 1,
+        name: 'Test User',
+        email: 'test@example.com',
+        deleted_at: null,
+        user_roles: [{ roles: { id: 2, name: 'CUSTOMER' } }],
+      };
+
+      (prisma.users.findUnique as jest.Mock).mockResolvedValue(mockUser);
+      (prisma.refresh_tokens.create as jest.Mock).mockResolvedValue({});
+
+      await authService.refreshToken(1);
+
+      expect(prisma.refresh_tokens.create).toHaveBeenCalled();
+      const createCall = (prisma.refresh_tokens.create as jest.Mock).mock
+        .calls[0][0];
+      expect(createCall.data.user_id).toBe(1);
+      expect(createCall.data.token).toBe('mock-jwt-token');
+      expect(createCall.data.expires_at).toBeDefined();
+    });
+
+    it('should set refresh token expiration to 24 hours', async () => {
+      const mockUser = {
+        id: 1,
+        name: 'Test User',
+        email: 'test@example.com',
+        deleted_at: null,
+        user_roles: [{ roles: { id: 2, name: 'CUSTOMER' } }],
+      };
+
+      (prisma.users.findUnique as jest.Mock).mockResolvedValue(mockUser);
+      (prisma.refresh_tokens.create as jest.Mock).mockResolvedValue({});
+
+      const beforeTime = new Date();
+      await authService.refreshToken(1);
+      const afterTime = new Date();
+
+      const createCall = (prisma.refresh_tokens.create as jest.Mock).mock
+        .calls[0][0];
+      const expiresAt = createCall.data.expires_at as Date;
+
+      // Should be approximately 24 hours from now
+      const diff = expiresAt.getTime() - new Date().getTime();
+      const hours = diff / (1000 * 60 * 60);
+
+      expect(hours).toBeCloseTo(24, 1);
+    });
+
+    it('should include user roles in refreshed token', async () => {
+      const mockUser = {
+        id: 1,
+        name: 'Test User',
+        email: 'test@example.com',
+        deleted_at: null,
+        user_roles: [
+          { roles: { id: 2, name: 'CUSTOMER' } },
+          { roles: { id: 3, name: 'VENDOR' } },
+        ],
+      };
+
+      (prisma.users.findUnique as jest.Mock).mockResolvedValue(mockUser);
+      (prisma.refresh_tokens.create as jest.Mock).mockResolvedValue({});
+
+      const result = await authService.refreshToken(1);
+
+      expect(result.roles).toContain('CUSTOMER');
+      expect(result.roles).toContain('VENDOR');
+    });
+
+    it('should throw error when user not found', async () => {
+      (prisma.users.findUnique as jest.Mock).mockResolvedValue(null);
+
+      try {
+        await authService.refreshToken(999);
+        fail('Should throw error when user not found');
+      } catch (error) {
+        expect(error).toBeDefined();
+      }
+    });
+  });
+
+  describe('logout() - Step 3 Token Revocation', () => {
+    it('should revoke all refresh tokens for user', async () => {
+      (prisma.refresh_tokens.deleteMany as jest.Mock).mockResolvedValue({
+        count: 3,
+      });
+
+      await authService.logout(1);
+
+      expect(prisma.refresh_tokens.deleteMany).toHaveBeenCalledWith({
+        where: { user_id: 1 },
+      });
+    });
+
+    it('should handle user with no refresh tokens', async () => {
+      (prisma.refresh_tokens.deleteMany as jest.Mock).mockResolvedValue({
+        count: 0,
+      });
+
+      await authService.logout(1);
+
+      expect(prisma.refresh_tokens.deleteMany).toHaveBeenCalledWith({
+        where: { user_id: 1 },
+      });
+    });
+
+    it('should revoke multiple refresh tokens', async () => {
+      (prisma.refresh_tokens.deleteMany as jest.Mock).mockResolvedValue({
+        count: 5,
+      });
+
+      await authService.logout(1);
+
+      expect(prisma.refresh_tokens.deleteMany).toHaveBeenCalledWith({
+        where: { user_id: 1 },
+      });
+    });
+
+    it('should not throw error on logout', async () => {
+      (prisma.refresh_tokens.deleteMany as jest.Mock).mockResolvedValue({
+        count: 0,
+      });
+
+      expect(async () => {
+        await authService.logout(1);
+      }).not.toThrow();
     });
   });
 });
