@@ -60,6 +60,7 @@ export const UserResponseSchema = z.object({
   name: z.string(),
   email: z.string().email(),
   created_at: z.coerce.date(),
+  roles: z.array(z.string()).optional(),
 });
 
 export type User = z.infer<typeof UserSchema>;

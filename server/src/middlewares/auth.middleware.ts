@@ -36,6 +36,7 @@ export const authenticateMiddleware = async (
         id: true,
         name: true,
         email: true,
+        deleted_at: true,
         user_roles: {
           include: {
             roles: true,
@@ -46,6 +47,11 @@ export const authenticateMiddleware = async (
 
     if (!user) {
       return res.status(401).json({ message: "User no longer exists" });
+    }
+
+    // Check if account is deleted
+    if (user.deleted_at !== null) {
+      return res.status(401).json({ message: "Account has been deleted" });
     }
 
     // NORMALIZE USER

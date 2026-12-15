@@ -30,7 +30,7 @@ class AuthService {
     });
 
     if (existing) {
-      throw new Error("Email already in use");
+      throw new ApiError(400, "Email already in use");
     }
 
     const hashed = await bcrypt.hash(data.password, 10);
@@ -40,6 +40,13 @@ class AuthService {
         name: data.name,
         email: data.email,
         password_hash: hashed,
+        user_roles: {
+          create: [
+            {
+              role_id: 2, // CUSTOMER role (ID: 2 from database)
+            },
+          ],
+        },
       },
       include: this.userInclude, // Include nested roles after creation
     });
@@ -63,6 +70,11 @@ class AuthService {
     });
 
     if (!user) {
+      throw new ApiError(401, "Invalid credentials");
+    }
+
+    // Check if account is deleted
+    if (user.deleted_at !== null) {
       throw new ApiError(401, "Invalid credentials");
     }
 
@@ -95,7 +107,12 @@ class AuthService {
   });
 
   if (!user) {
-    throw new Error("User not found");
+    throw new ApiError(404, "User not found");
+  }
+
+  // Check if account is deleted
+  if (user.deleted_at !== null) {
+    throw new ApiError(403, "Cannot change password for deleted account");
   }
 
   const hashed = await bcrypt.hash(data.new_password, 10);
@@ -129,7 +146,12 @@ class AuthService {
     });
 
     if (!user) {
-      throw new Error("User not found");
+      throw new ApiError(404, "User not found");
+    }
+
+    // Check if account is deleted
+    if (user.deleted_at !== null) {
+      throw new ApiError(403, "Cannot refresh token for deleted account");
     }
 
     return mapAuthUserResponse(user as unknown as AuthEntity);
