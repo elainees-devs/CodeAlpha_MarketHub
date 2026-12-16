@@ -1,6 +1,7 @@
 import { Response, NextFunction } from "express";
 import { ApiError, prisma } from "../utils";
 import { AuthRequest } from "./auth.middleware";
+import { logPermissionAudit } from "../utils/permissionAudit";
 
 /**
  * Check if user has required permission
@@ -32,6 +33,18 @@ export const requirePermission = (requiredPermissions: string[]) => {
       );
 
       if (!hasPermission) {
+        void logPermissionAudit({
+          timestamp: new Date(),
+          userId: user.id,
+          action: "DENY_PERMISSION",
+          resourceType: "PERMISSION",
+          resourceId: requiredPermissions.join("|"),
+          permission: requiredPermissions.join("|"),
+          reason: "Insufficient permissions",
+          ipAddress: req.ip,
+          userAgent: req.get("user-agent"),
+          status: "FAILURE",
+        });
         return next(
           new ApiError(
             403,
@@ -72,9 +85,12 @@ export async function getUserPermissions(userId: number): Promise<string[]> {
 
     // Extract permission names from roles
     const permissionsFromRoles = new Set<string>();
+    const now = new Date();
     rolePermissions.forEach((ur) => {
-      ur.roles.role_permissions.forEach((rp) => {
-        permissionsFromRoles.add(rp.permissions.name);
+      ur.roles.role_permissions.forEach((rp: any) => {
+        if (!rp.expires_at || new Date(rp.expires_at) > now) {
+          permissionsFromRoles.add(rp.permissions.name);
+        }
       });
     });
 
@@ -88,8 +104,10 @@ export async function getUserPermissions(userId: number): Promise<string[]> {
 
     // Extract permission names from direct grants
     const permissionsFromUser = new Set<string>();
-    directPermissions.forEach((up) => {
-      permissionsFromUser.add(up.permissions.name);
+    directPermissions.forEach((up: any) => {
+      if (!up.expires_at || new Date(up.expires_at) > now) {
+        permissionsFromUser.add(up.permissions.name);
+      }
     });
 
     // Combine both sets (remove duplicates automatically with Set)
@@ -146,6 +164,20 @@ export const checkResourcePermission = (
 
       // Check if user has the base permission
       if (!userPermissions.includes(permissionName)) {
+        const rawResourceId = req.params.id || req.params.resourceId;
+        const auditResourceId = Array.isArray(rawResourceId) ? rawResourceId[0] : rawResourceId;
+        void logPermissionAudit({
+          timestamp: new Date(),
+          userId: user.id,
+          action: "DENY_PERMISSION",
+          resourceType,
+          resourceId: auditResourceId,
+          permission: permissionName,
+          reason: "Insufficient permissions",
+          ipAddress: req.ip,
+          userAgent: req.get("user-agent"),
+          status: "FAILURE",
+        });
         return next(
           new ApiError(
             403,
@@ -154,30 +186,46 @@ export const checkResourcePermission = (
         );
       }
 
-      // If ownership check provided, verify ownership
+      // If ownership check provided, verify ownership (ADMIN bypasses)
       if (ownerCheck) {
-        let resourceId = req.params.id || req.params.resourceId;
+        const userRoles = (user.roles || []).map((r: any) => r.name);
+        const isAdmin = userRoles.includes("ADMIN");
+        if (!isAdmin) {
+          let resourceId = req.params.id || req.params.resourceId;
 
-        // Handle string array values
-        if (Array.isArray(resourceId)) {
-          resourceId = resourceId[0];
-        }
+          // Handle string array values
+          if (Array.isArray(resourceId)) {
+            resourceId = resourceId[0];
+          }
 
-        if (!resourceId) {
-          return next(
-            new ApiError(400, "Resource ID not provided in request")
-          );
-        }
+          if (!resourceId) {
+            return next(
+              new ApiError(400, "Resource ID not provided in request")
+            );
+          }
 
-        const isOwner = await ownerCheck(user.id, resourceId as string);
+          const isOwner = await ownerCheck(user.id, resourceId as string);
 
-        if (!isOwner) {
-          return next(
-            new ApiError(
-              403,
-              `Forbidden: You do not have permission to ${action.toLowerCase()} this ${resourceType.toLowerCase()}`
-            )
-          );
+          if (!isOwner) {
+            void logPermissionAudit({
+              timestamp: new Date(),
+              userId: user.id,
+              action: "DENY_OWNERSHIP",
+              resourceType,
+              resourceId,
+              permission: permissionName,
+              reason: "Resource ownership verification failed",
+              ipAddress: req.ip,
+              userAgent: req.get("user-agent"),
+              status: "FAILURE",
+            });
+            return next(
+              new ApiError(
+                403,
+                `Forbidden: You do not have permission to ${action.toLowerCase()} this ${resourceType.toLowerCase()}`
+              )
+            );
+          }
         }
       }
 

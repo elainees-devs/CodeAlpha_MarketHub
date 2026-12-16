@@ -84,7 +84,7 @@ class ProductService {
     session_id?: string
   ): Promise<ProductResponse> {
     return prisma.$transaction(async (tx) => {
-      const { images, ...productData } = data;
+      const { images, ...productData } = data as any;
 
       // ==============================
       // CREATE PRODUCT
@@ -98,6 +98,7 @@ class ProductService {
 
           category_id: productData.category_id, // REQUIRED
           subcategory_id: productData.subcategory_id,
+          vendor_id: changed_by ?? null,
         },
       });
 
@@ -116,7 +117,7 @@ class ProductService {
       // IMAGES (FROM BODY)
       // ==============================
       const schemaImages =
-        images?.map((img, index) => ({
+        images?.map((img: any, index: number) => ({
           product_id: product.id,
           image_url: img.image_url,
           is_main: img.is_main ?? false,

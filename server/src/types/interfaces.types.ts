@@ -67,6 +67,7 @@ export interface IProduct {
   category: ICategory;
   subcategory_id: number | null;
   subcategory: ISubcategory | null;
+  vendor_id: number | null;
   created_at: Date;
   deleted_at: Date | null;
 }

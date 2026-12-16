@@ -41,6 +41,28 @@ class OrderController {
   // =====================================================
   // GET USER ORDERS
   // =====================================================
+  async getAllOrders(req: Request, res: Response, next: NextFunction) {
+    try {
+      const page = Number(req.query.page) || 1;
+      const limit = Number(req.query.limit) || 10;
+      const actor = (req as any).user;
+      const roles = (actor?.roles || []).map((role: any) => role.name);
+      const canViewAll = roles.includes("ADMIN") || roles.includes("STAFF");
+      const result = canViewAll
+        ? await orderService.getAllOrders(page, limit)
+        : await orderService.getUserOrders(actor.id, page, limit);
+
+      return res.status(200).json({
+        success: true,
+        message: "Orders retrieved successfully",
+        data: result.data,
+        meta: result.meta,
+      });
+    } catch (error: any) {
+      return next(new ApiError(error.statusCode || 500, error.message));
+    }
+  }
+
   async getUserOrders(req: Request, res: Response, next: NextFunction) {
     try {
       const user_id = parseId(req.params.user_id, "User ID");
@@ -165,11 +187,14 @@ class OrderController {
   async deleteOrder(req: Request, res: Response, next: NextFunction) {
     try {
       const id = parseId(req.params.id, "Order ID");
+      const roles = ((req as any).user?.roles || []).map((r: any) => r.name);
+      const isAdmin = roles.includes("ADMIN");
 
       await orderService.deleteOrder(
         id,
         (req as any).user?.id,
-        (req as any).session_id
+        (req as any).session_id,
+        isAdmin
       );
 
       return res.status(200).json({
@@ -177,7 +202,8 @@ class OrderController {
         message: "Order deleted successfully",
       });
     } catch (error: any) {
-      return next(new ApiError(404, error.message));
+      const status = error?.statusCode || (error?.message === "Order not found" ? 404 : 400);
+      return next(new ApiError(status, error.message));
     }
   }
 

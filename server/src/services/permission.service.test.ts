@@ -60,14 +60,16 @@ describe('Permission Service', () => {
       );
     });
 
-    it('should throw error if permission already granted', async () => {
+    it('should return existing grant when permission is already granted', async () => {
       (prisma.users.findUnique as jest.Mock).mockResolvedValue({ id: 1, name: 'User' });
       (prisma.permissions.findUnique as jest.Mock).mockResolvedValue({ id: 1, name: 'CREATE_PRODUCT' });
       (prisma.user_permissions.findUnique as jest.Mock).mockResolvedValue({ user_id: 1, permission_id: 1 });
 
-      await expect(permissionService.grantPermissionToUser(1, 'CREATE_PRODUCT')).rejects.toThrow(
-        'Permission already granted'
-      );
+      await expect(permissionService.grantPermissionToUser(1, 'CREATE_PRODUCT')).resolves.toEqual({
+        user_id: 1,
+        permission_id: 1,
+      });
+      expect(prisma.user_permissions.create).not.toHaveBeenCalled();
     });
   });
 

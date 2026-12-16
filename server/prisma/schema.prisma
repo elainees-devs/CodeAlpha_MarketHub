@@ -59,6 +59,7 @@ model users {
   vendors          vendors?
   audit_logs       audit_logs[]
   refreshTokens    refresh_tokens[]
+  products_owned   products[]
 
   @@index([email])
   @@index([name])
@@ -116,22 +117,30 @@ model user_roles {
 model user_permissions {
   user_id       Int
   permission_id Int
+  expires_at    DateTime?
+  reason        String?
+  granted_by    Int?
+  created_at    DateTime @default(now())
 
   users users @relation(fields: [user_id], references: [id], onDelete: Cascade)
   permissions permissions @relation(fields: [permission_id], references: [id], onDelete: Cascade)
 
   @@id([user_id, permission_id])
+  @@index([expires_at])
 }
 
 
 model role_permissions {
   role_id       Int
   permission_id Int
+  expires_at    DateTime?
+  created_at    DateTime @default(now())
 
   roles roles @relation(fields: [role_id], references: [id], onDelete: Cascade)
   permissions permissions @relation(fields: [permission_id], references: [id], onDelete: Cascade)
 
   @@id([role_id, permission_id])
+  @@index([expires_at])
 }
 
 
@@ -190,11 +199,13 @@ model products {
   stock          Int      @default(0)
   category_id    Int
   subcategory_id Int?
+  vendor_id      Int?
   created_at     DateTime @default(now())
   deleted_at     DateTime?
 
   categories      categories @relation(fields: [category_id], references: [id], onDelete: Restrict)
   subcategories  subcategories? @relation(fields: [subcategory_id], references: [id], onDelete: Restrict)
+  vendor          users?   @relation(fields: [vendor_id], references: [id], onDelete: SetNull)
 
   cart_items     cart_items[]
   order_items    order_items[]
@@ -206,6 +217,7 @@ model products {
   @@index([stock])
   @@index([category_id])
   @@index([subcategory_id])
+  @@index([vendor_id])
   @@index([deleted_at])
 }
 

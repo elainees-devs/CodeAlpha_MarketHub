@@ -18,6 +18,7 @@ export type ProductEntity = {
 
   category_id: number;
   subcategory_id: number | null;
+  vendor_id?: number | null;
 
   created_at: Date;
   deleted_at: Date | null;
@@ -104,6 +105,7 @@ export const mapProduct = (p: ProductEntity): IProduct => {
         }
       : null,
 
+    vendor_id: p.vendor_id ?? null,
     created_at: p.created_at,
     deleted_at: p.deleted_at,
   };

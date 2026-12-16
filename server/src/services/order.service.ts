@@ -42,6 +42,23 @@ class OrderService {
   // =====================================================
   // GET USER ORDERS
   // =====================================================
+  async getAllOrders(page = 1, limit = 10): Promise<{ data: OrderResponse[]; meta: { total: number; page: number; limit: number; totalPages: number } }> {
+    const skip = (page - 1) * limit;
+    const [orders, total] = await Promise.all([
+      prisma.orders.findMany({
+        orderBy: { created_at: "desc" },
+        skip,
+        take: limit,
+        include: { order_items: true },
+      }),
+      prisma.orders.count(),
+    ]);
+    return {
+      data: orders.map((order) => mapOrder(order as OrderEntity)),
+      meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
+    };
+  }
+
   async getUserOrders(
     user_id: number,
     page = 1,
@@ -213,12 +230,17 @@ class OrderService {
   async deleteOrder(
     id: number,
     changed_by?: number,
-    session_id?: string
+    session_id?: string,
+    allowNonPending: boolean = false
   ): Promise<void> {
     const exists = await prisma.orders.findUnique({ where: { id } });
 
     if (!exists) {
       throw new ApiError(404, "Order not found");
+    }
+
+    if (!allowNonPending && exists.status !== order_status.PENDING) {
+      throw new ApiError(400, "Only pending orders can be deleted");
     }
 
     await prisma.orders.delete({ where: { id } });
