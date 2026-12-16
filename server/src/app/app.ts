@@ -4,13 +4,18 @@ import routes from "../routes";
 import { randomUUID } from "crypto";
 
 const app = express();
+const defaultOrigin = "http://localhost:5173";
+const allowedOrigins = (process.env.CORS_ORIGIN || defaultOrigin)
+  .split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
 
 // =====================================================
 // CORS CONFIG
 // =====================================================
 app.use(
   cors({
-    origin: "http://localhost:5173", // Vite frontend
+    origin: allowedOrigins,
     credentials: true,
   })
 );
