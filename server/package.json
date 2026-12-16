@@ -12,7 +12,9 @@
     "test": "jest",
     "dev": "nodemon src/server.ts",
     "build": "tsc",
-    "start": "node dist/server.js"
+    "start": "node dist/server.js",
+    "cleanup:expired-permissions": "ts-node src/jobs/cleanupExpiredPermissions.ts",
+    "cleanup:expired-permissions:built": "node dist/jobs/cleanupExpiredPermissions.js"
   },
   "keywords": [],
   "author": "",
