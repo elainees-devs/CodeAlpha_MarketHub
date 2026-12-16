@@ -5,6 +5,7 @@ import { orderApi, type Order } from "../services/orderService";
 import HomeButton from "../components/shared/HomeButton";
 import { useAppDispatch } from "../app/hooks";
 import { logout } from "../features/auth/authSlice";
+import { clearPermissions } from "../features/auth/permissionSlice";
 
 // ==============================
 // SAFE NORMALIZER TYPE
@@ -55,6 +56,7 @@ const OrderSuccess: React.FC = () => {
   // ==============================
   const handleLogout = () => {
     dispatch(logout());
+    dispatch(clearPermissions());
     localStorage.removeItem("token");
     localStorage.removeItem("user");
     navigate("/login");

@@ -33,13 +33,19 @@ const Header: React.FC<Props> = ({ search, onSearchChange }) => {
 
         {/* AUTH */}
         {user ? (
-          <button
-            onClick={logout}
-            className="flex items-center gap-2 text-red-600 hover:text-red-700 transition"
-          >
-            <LogIn size={16} />
-            Logout
-          </button>
+          <div className="flex items-center gap-3">
+            <div className="hidden text-right sm:block">
+              <div className="text-sm font-medium text-slate-800">{user.name}</div>
+              <div className="text-xs text-slate-500">{user.roles?.map((role) => role.name).join(", ") || "User"}</div>
+            </div>
+            <button
+              onClick={logout}
+              className="flex items-center gap-2 text-red-600 hover:text-red-700 transition"
+            >
+              <LogIn size={16} />
+              Logout
+            </button>
+          </div>
         ) : (
           <>
             <Link to="/login" className="flex items-center gap-1">

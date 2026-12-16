@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import { useLocation, useNavigate, Link } from "react-router-dom";
 import { useAppDispatch } from "../../app/hooks";
 import { loginUser } from "../../features/auth/authSlice";
+import { fetchPermissions } from "../../features/auth/permissionSlice";
+import { pushNotification } from "../../features/notification/notificationSlice";
 
 interface LoginFormData {
   email: string;
@@ -50,6 +52,9 @@ const LoginForm: React.FC = () => {
       );
 
       if (loginUser.fulfilled.match(result)) {
+        const userId = Number(result.payload.user.id);
+        if (Number.isFinite(userId)) dispatch(fetchPermissions(userId));
+        dispatch(pushNotification({ type: "success", message: "Logged in successfully" }));
         navigate(from, {
           replace: true,
           state: { message: "Logged in successfully" },

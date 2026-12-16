@@ -39,9 +39,36 @@ apiClient.interceptors.request.use(
 // RESPONSE INTERCEPTOR
 // ==============================
 
-// 👇 Define proper type instead of any
 type FailedRequest = InternalAxiosRequestConfig & {
   _retry?: boolean;
+};
+
+let refreshPromise: Promise<string> | null = null;
+
+const refreshAccessToken = async (): Promise<string> => {
+  if (refreshPromise) return refreshPromise;
+
+  refreshPromise = (async () => {
+    const refreshToken = localStorage.getItem("refresh_token");
+    if (!refreshToken) throw new Error("No refresh token");
+
+    const accessTokenForRefresh = localStorage.getItem("access_token") ?? "";
+    const response = await axios.post<{ data?: { token: string }; token?: string }>(
+      `${baseURL}/auth/refresh`,
+      { refreshToken },
+      { headers: { Authorization: `Bearer ${accessTokenForRefresh}` } }
+    );
+    const accessToken = response.data.data?.token ?? response.data.token ?? "";
+    if (!accessToken) throw new Error("Refresh returned no access token");
+    localStorage.setItem("access_token", accessToken);
+    return accessToken;
+  })();
+
+  try {
+    return await refreshPromise;
+  } finally {
+    refreshPromise = null;
+  }
 };
 
 apiClient.interceptors.response.use(
@@ -53,20 +80,7 @@ apiClient.interceptors.response.use(
       originalRequest._retry = true;
 
       try {
-        const refreshToken = localStorage.getItem("refresh_token");
-
-        if (!refreshToken) {
-          throw new Error("No refresh token");
-        }
-
-        const res = await axios.post<{ accessToken: string }>(
-          `${baseURL}/auth/refresh`,
-          { refreshToken }
-        );
-
-        const newAccessToken = res.data.accessToken;
-
-        localStorage.setItem("access_token", newAccessToken);
+        const newAccessToken = await refreshAccessToken();
 
         if (originalRequest.headers) {
           originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
@@ -81,6 +95,12 @@ apiClient.interceptors.response.use(
 
         return Promise.reject(err);
       }
+    }
+
+    if (error.response?.status === 403) {
+      window.dispatchEvent(new CustomEvent("permission-denied", {
+        detail: error.response.data,
+      }));
     }
 
     return Promise.reject(error);

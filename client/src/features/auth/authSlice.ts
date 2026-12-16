@@ -6,6 +6,7 @@ import {
 
 import type { AxiosError } from "axios";
 import type { ApiError, AuthState } from "./types";
+import { permissionCache } from "../../services/permissionCache";
 import {
   authApi,
   type AuthUser,
@@ -33,15 +34,19 @@ const safeParse = <T>(value: string | null): T | null => {
 // ==============================
 
 const savedToken = localStorage.getItem("access_token");
+const savedRefreshToken = localStorage.getItem("refresh_token");
 const savedUser = safeParse<AuthUser>(localStorage.getItem("user"));
 
 // ==============================
 // INITIAL STATE
 // ==============================
 
+const initialToken = savedToken && savedToken !== "undefined" ? savedToken : null;
 const initialState: AuthState = {
   user: savedUser,
-  token: savedToken && savedToken !== "undefined" ? savedToken : null,
+  token: initialToken,
+  refreshToken: savedRefreshToken && savedRefreshToken !== "undefined" ? savedRefreshToken : null,
+  isAuthenticated: Boolean(initialToken),
   loading: false,
   error: null,
 };
@@ -51,7 +56,7 @@ const initialState: AuthState = {
 // ==============================
 
 export const loginUser = createAsyncThunk<
-  { user: AuthUser; accessToken: string },
+  { user: AuthUser; accessToken: string; refreshToken: string | null },
   LoginPayload,
   { rejectValue: ApiError }
 >("auth/login", async (data, { rejectWithValue }) => {
@@ -61,6 +66,7 @@ export const loginUser = createAsyncThunk<
     return {
       user: res.user,
       accessToken: res.token,
+      refreshToken: res.refreshToken,
     };
   } catch (err) {
     const axiosError = err as AxiosError<ApiError>;
@@ -115,6 +121,27 @@ export const changePassword = createAsyncThunk<
 // FETCH CURRENT USER
 // ==============================
 
+export const refreshSession = createAsyncThunk<
+  { user?: AuthUser; accessToken: string; refreshToken: string | null },
+  void,
+  { rejectValue: ApiError }
+>("auth/refreshSession", async (_, { rejectWithValue }) => {
+  try {
+    const result = await authApi.refreshToken();
+    if (!result.token) throw new Error("Refresh returned no access token");
+    return {
+      user: result.user,
+      accessToken: result.token,
+      refreshToken: result.refreshToken,
+    };
+  } catch (err) {
+    const axiosError = err as AxiosError<ApiError>;
+    return rejectWithValue({
+      message: axiosError.response?.data?.message || "Session refresh failed",
+    });
+  }
+});
+
 export const fetchMe = createAsyncThunk<
   AuthUser,
   void,
@@ -142,17 +169,17 @@ const authSlice = createSlice({
     logout(state) {
       state.user = null;
       state.token = null;
+      state.refreshToken = null;
+      state.isAuthenticated = false;
       state.error = null;
 
-      localStorage.removeItem("access_token");
-      localStorage.removeItem("refresh_token");
-      localStorage.removeItem("user");
-
-      authApi.logout();
+      permissionCache.invalidate();
+      void authApi.logout();
     },
 
     setUser(state, action: PayloadAction<AuthUser>) {
       state.user = action.payload;
+      state.isAuthenticated = Boolean(state.token);
     },
   },
 
@@ -167,6 +194,8 @@ const authSlice = createSlice({
       state.loading = false;
       state.user = action.payload.user;
       state.token = action.payload.accessToken;
+      state.refreshToken = action.payload.refreshToken;
+      state.isAuthenticated = true;
 
       localStorage.setItem("access_token", action.payload.accessToken);
       localStorage.setItem("user", JSON.stringify(action.payload.user));
@@ -208,13 +237,38 @@ const authSlice = createSlice({
     // ================= FETCH USER =================
     builder.addCase(fetchMe.fulfilled, (state, action) => {
       state.user = action.payload;
+      state.isAuthenticated = Boolean(state.token);
       localStorage.setItem("user", JSON.stringify(action.payload));
+    });
+
+    builder.addCase(refreshSession.fulfilled, (state, action) => {
+      state.token = action.payload.accessToken;
+      state.refreshToken = action.payload.refreshToken;
+      state.isAuthenticated = true;
+      if (action.payload.user) {
+        state.user = action.payload.user;
+        localStorage.setItem("user", JSON.stringify(action.payload.user));
+      }
+    });
+
+    builder.addCase(refreshSession.rejected, (state, action) => {
+      state.error = action.payload?.message ?? "Session refresh failed";
+      state.user = null;
+      state.token = null;
+      state.refreshToken = null;
+      state.isAuthenticated = false;
+      permissionCache.invalidate();
+      localStorage.removeItem("access_token");
+      localStorage.removeItem("refresh_token");
+      localStorage.removeItem("user");
     });
 
     builder.addCase(fetchMe.rejected, (state, action) => {
       state.error = action.payload?.message ?? "Session expired";
       state.user = null;
       state.token = null;
+      state.refreshToken = null;
+      state.isAuthenticated = false;
 
       localStorage.removeItem("access_token");
       localStorage.removeItem("user");

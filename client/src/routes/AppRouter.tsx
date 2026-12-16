@@ -25,7 +25,7 @@ const AppRoutes: React.FC = () => {
       <Route
         path="/checkout"
         element={
-          <ProtectedRoute>
+          <ProtectedRoute permissions={["CREATE_ORDER"]}>
             <Checkout />
           </ProtectedRoute>
         }
@@ -34,7 +34,7 @@ const AppRoutes: React.FC = () => {
       <Route
         path="/order-success/:id"
         element={
-          <ProtectedRoute>
+          <ProtectedRoute permissions={["READ_ORDER"]}>
             <OrderSuccess />
           </ProtectedRoute>
         }

@@ -17,9 +17,10 @@ export type LoginPayload = {
 
 
 export type AuthUser = {
-  id: string;
+  id: number | string;
   name: string;
   email: string;
+  roles?: Array<{ id: number; name: string }>;
 };
 
 export type ChangePasswordPayload = {
@@ -40,22 +41,21 @@ class AuthApi {
   // LOGIN
   async login(data: LoginPayload) {
     const res = await apiClient.post("/auth/login", data);
+    const payload = res.data?.data ?? res.data;
+    const user = payload.user as AuthUser;
+    const token = payload.token as string;
+    const refreshToken = (payload.refreshToken ?? payload.refresh_token ?? null) as string | null;
 
-    // match backend structure
-    const { user, token } = res.data.data;
+    if (token) localStorage.setItem("access_token", token);
+    if (refreshToken) localStorage.setItem("refresh_token", refreshToken);
 
-    // store token correctly
-    if (token) {
-      localStorage.setItem("access_token", token);
-    }
-
-    return { user, token };
+    return { user, token, refreshToken };
   }
 
   // GET CURRENT USER
   async getMe(): Promise<AuthUser> {
     const res = await apiClient.get("/auth/me");
-    return res.data;
+    return res.data?.data?.user ?? res.data?.user;
   }
 
   // CHANGE PASSWORD
@@ -73,22 +73,31 @@ class AuthApi {
   // REFRESH TOKEN
   async refreshToken() {
     const refreshToken = localStorage.getItem("refresh_token");
+    const accessToken = localStorage.getItem("access_token");
 
-    const res = await apiClient.post("/auth/refresh", {
-      refreshToken,
+    const res = await apiClient.post("/auth/refresh", { refreshToken }, {
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
     });
 
-    if (res.data?.accessToken) {
-      localStorage.setItem("access_token", res.data.accessToken);
-    }
+    const payload = res.data?.data ?? res.data;
+    const token = payload.token ?? payload.accessToken;
+    const nextRefreshToken = payload.refreshToken ?? payload.refresh_token ?? refreshToken;
 
-    return res.data;
+    if (token) localStorage.setItem("access_token", token);
+    if (nextRefreshToken) localStorage.setItem("refresh_token", nextRefreshToken);
+
+    return { user: payload.user as AuthUser | undefined, token, refreshToken: nextRefreshToken };
   }
 
-  // LOGOUT (frontend only)
-  logout() {
-    localStorage.removeItem("access_token");
-    localStorage.removeItem("refresh_token");
+  // LOGOUT
+  async logout() {
+    try {
+      await apiClient.post("/auth/logout");
+    } finally {
+      localStorage.removeItem("access_token");
+      localStorage.removeItem("refresh_token");
+      localStorage.removeItem("user");
+    }
   }
 }
 
