@@ -46,12 +46,10 @@ const Checkout: React.FC = () => {
         phone: shipmentData.phone,
         customer_name: shipmentData.customer_name,
         customer_email: shipmentData.customer_email,
-        city: shipmentData.city,
 
         cartItems: cart.map((item) => ({
           product_id: item.id,
           quantity: item.quantity,
-          price: item.price,
         })),
       });
 

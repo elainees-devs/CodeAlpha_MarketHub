@@ -52,7 +52,7 @@ router.patch(
 router.delete(
   "/:item_id",
   authenticateMiddleware,
-  (req, res, next) => cartItemController.removeItem(req, res, next)
+  (req, res, next) => cartItemController.deleteItem(req, res, next)
 );
 
 // =====================================================

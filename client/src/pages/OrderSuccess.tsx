@@ -57,8 +57,6 @@ const OrderSuccess: React.FC = () => {
   const handleLogout = () => {
     dispatch(logout());
     dispatch(clearPermissions());
-    localStorage.removeItem("token");
-    localStorage.removeItem("user");
     navigate("/login");
   };
 
@@ -71,7 +69,14 @@ const OrderSuccess: React.FC = () => {
     const fetchOrder = async () => {
       try {
         setLoading(true);
-        const data = await orderApi.getOrderById(id);
+        const orderId = Number(id);
+
+        if (!orderId || Number.isNaN(orderId)) {
+          setError("Invalid order ID");
+          return;
+        }
+
+        const data = await orderApi.getOrderById(orderId);
 
         console.log("ORDER API RESPONSE:", data);
 

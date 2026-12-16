@@ -53,7 +53,7 @@ class CartItemController {
   // =====================================================
   async getCartItemById(req: Request, res: Response, next: NextFunction) {
     try {
-      const id = Number(req.params.id);
+      const id = Number(req.params.item_id);
 
       const item = await cartItemService.getCartItemById(id);
 
@@ -76,7 +76,7 @@ class CartItemController {
   // =====================================================
   async updateQuantity(req: Request, res: Response, next: NextFunction) {
     try {
-      const id = Number(req.params.id);
+      const id = Number(req.params.item_id);
       const { quantity } = req.body;
 
       if (!quantity) {
@@ -105,16 +105,14 @@ class CartItemController {
   // =====================================================
   async removeItem(req: Request, res: Response, next: NextFunction) {
     try {
-      const { cart_id, product_id } = req.body;
+      const id = Number(req.params.item_id);
 
-      if (!cart_id || !product_id) {
-        return next(
-          new ApiError(400, "cart_id and product_id are required")
-        );
+      if (!id || Number.isNaN(id)) {
+        return next(new ApiError(400, "Valid item_id is required"));
       }
 
-      await cartItemService.removeItem(
-        { cart_id, product_id },
+      await cartItemService.deleteItem(
+        { id },
         (req as any).user?.id,
         (req as any).session_id
       );
@@ -133,7 +131,7 @@ class CartItemController {
   // =====================================================
   async deleteItem(req: Request, res: Response, next: NextFunction) {
     try {
-      const id = Number(req.params.id);
+      const id = Number(req.params.item_id);
 
       await cartItemService.deleteItem(
         { id },

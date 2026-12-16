@@ -23,18 +23,18 @@ export type OrderItem = {
 // ==============================
 
 export type Order = {
-  id: string;
-  userId: string;
+  id: number;
+  user_id?: number | null;
   total: number;
 
   status:
-    | "pending"
-    | "paid"
-    | "shipped"
-    | "delivered"
-    | "cancelled";
+    | "PENDING"
+    | "CONFIRMED"
+    | "SHIPPED"
+    | "DELIVERED"
+    | "CANCELLED";
 
-  createdAt: string;
+  created_at: string;
 
   order_items: OrderItem[];
 };
@@ -45,12 +45,11 @@ export type CreateOrderPayload = {
   phone: string;
   customer_name: string;
   customer_email: string;
-  city: string; 
 
   cartItems: {
     product_id: number;
     quantity: number;
-    price: number;
+    price?: number;
   }[];
 };
 
@@ -65,13 +64,13 @@ export type UpdateOrderPayload = {
 
 class OrderApi {
   // GET ORDER BY ID
-  async getOrderById(id: string): Promise<Order> {
+  async getOrderById(id: number): Promise<Order> {
     const res = await apiClient.get(`/orders/${id}`);
     return res.data.data;
   }
 
   // GET USER ORDERS
-  async getUserOrders(userId: string) {
+  async getUserOrders(userId: number) {
     const res = await apiClient.get(`/orders/user/${userId}`);
     return res.data.data;
   }
@@ -89,19 +88,19 @@ class OrderApi {
 }
 
   // UPDATE ORDER (ADMIN / STAFF)
-  async updateOrder(id: string, data: UpdateOrderPayload) {
+  async updateOrder(id: number, data: UpdateOrderPayload) {
     const res = await apiClient.patch(`/orders/${id}`, data);
     return res.data;
   }
 
   // CANCEL ORDER
-  async cancelOrder(id: string) {
+  async cancelOrder(id: number) {
     const res = await apiClient.patch(`/orders/${id}/cancel`);
     return res.data;
   }
 
   // DELETE ORDER (ADMIN ONLY)
-  async deleteOrder(id: string) {
+  async deleteOrder(id: number) {
     const res = await apiClient.delete(`/orders/${id}`);
     return res.data;
   }
