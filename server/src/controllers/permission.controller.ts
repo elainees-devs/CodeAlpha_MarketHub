@@ -144,14 +144,14 @@ class PermissionController {
   async grantPermissionToRole(req: Request, res: Response, next: NextFunction) {
     try {
       const roleId = Number(req.params.roleId);
-      const { permission, expiresAt } = req.body;
+      const { permission, expiresAt, reason } = req.body;
       if (!permission) return next(new ApiError(400, "permission is required"));
       if (!permissionService.isValidPermission(permission)) return next(new ApiError(400, "Invalid permission"));
       if (expiresAt) {
         const parsed = new Date(expiresAt);
         if (Number.isNaN(parsed.getTime())) return next(new ApiError(400, "Invalid expiresAt timestamp"));
       }
-      await permissionService.grantPermissionToRole(roleId, permission, (req as any).user?.id, (req as any).session_id, { expiresAt });
+      await permissionService.grantPermissionToRole(roleId, permission, (req as any).user?.id, (req as any).session_id, { expiresAt, reason });
       return res.status(200).json({ success: true, message: "Permission granted", role_id: roleId, permission, created_at: new Date().toISOString() });
     } catch (error: any) {
       return next(new ApiError(error.statusCode || 400, error.message));
@@ -225,6 +225,48 @@ class PermissionController {
       return res.status(200).json({ success: true, message: "Permission revoked from user" });
     } catch (error: any) {
       return next(new ApiError(error.statusCode || 400, error.message));
+    }
+  }
+
+  async listPermissionPresets(_req: Request, res: Response, next: NextFunction) {
+    try {
+      const presets = permissionService.listPresets();
+      return res.status(200).json({ success: true, presets });
+    } catch (error: any) {
+      return next(new ApiError(500, error.message));
+    }
+  }
+
+  async applyRolePreset(req: Request, res: Response, next: NextFunction) {
+    try {
+      const roleId = Number(req.params.roleId);
+      const { preset } = req.body;
+      if (!preset) return next(new ApiError(400, "preset is required"));
+      const result = await permissionService.applyRolePreset(roleId, preset, (req as any).user?.id, (req as any).session_id);
+      return res.status(200).json(result);
+    } catch (error: any) {
+      return next(new ApiError(error.statusCode || 400, error.message));
+    }
+  }
+
+  async applyUserPreset(req: Request, res: Response, next: NextFunction) {
+    try {
+      const userId = Number(req.params.userId);
+      const { preset, expiresAt } = req.body;
+      if (!preset) return next(new ApiError(400, "preset is required"));
+      const result = await permissionService.applyUserPreset(userId, preset, expiresAt, (req as any).user?.id, (req as any).session_id);
+      return res.status(200).json(result);
+    } catch (error: any) {
+      return next(new ApiError(error.statusCode || 400, error.message));
+    }
+  }
+
+  async cleanupExpiredPermissions(_req: Request, res: Response, next: NextFunction) {
+    try {
+      const result = await permissionService.cleanupExpiredPermissions();
+      return res.status(200).json({ success: true, ...result });
+    } catch (error: any) {
+      return next(new ApiError(500, error.message));
     }
   }
 

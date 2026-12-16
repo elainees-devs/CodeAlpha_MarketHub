@@ -1,4 +1,5 @@
 import { auditLogService } from "../services/auditLog.service";
+import { prisma } from "./index";
 import logger from "./winstolLogger";
 
 export type PermissionAuditAction =
@@ -31,7 +32,30 @@ export async function logPermissionAudit(entry: PermissionAuditLog): Promise<voi
   };
   // structured log
   logger.info("permission_audit", payload as any);
-  // persist via existing audit_logs table (best-effort)
+  // persist in the dedicated permission audit table (best-effort)
+  try {
+    await prisma.permission_audit_logs.create({
+      data: {
+        actor_user_id: entry.userId ?? null,
+        target_user_id: entry.targetUserId ?? null,
+        target_role_id: entry.targetRoleId ?? null,
+        action: entry.action,
+        resource_type: entry.resourceType,
+        resource_id: entry.resourceId === undefined ? null : String(entry.resourceId),
+        permission: entry.permission ?? null,
+        reason: entry.reason ?? null,
+        ip_address: entry.ipAddress ?? null,
+        user_agent: entry.userAgent ?? null,
+        status: entry.status,
+        ...(entry.details ? { details: entry.details } : {}),
+        timestamp: entry.timestamp,
+      },
+    });
+  } catch (e) {
+    logger.warn("permission_audit_persist_failed", { error: (e as Error).message });
+  }
+
+  // compatibility fallback through the existing audit log table
   try {
     await auditLogService.createAuditLog({
       table_name: "permission_audit",

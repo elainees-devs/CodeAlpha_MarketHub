@@ -14,6 +14,27 @@ import {
 
 const router = Router();
 
+router.get(
+  "/presets",
+  authenticateMiddleware,
+  requirePermission(["MANAGE_PERMISSIONS"]),
+  (req, res, next) => permissionController.listPermissionPresets(req, res, next)
+);
+
+router.post(
+  "/users/:userId/apply-preset",
+  authenticateMiddleware,
+  requirePermission(["GRANT_PERMISSION", "MANAGE_PERMISSIONS"]),
+  (req, res, next) => permissionController.applyUserPreset(req, res, next)
+);
+
+router.post(
+  "/cleanup-expired",
+  authenticateMiddleware,
+  requirePermission(["MANAGE_PERMISSIONS"]),
+  (req, res, next) => permissionController.cleanupExpiredPermissions(req, res, next)
+);
+
 // =====================================================
 // PERMISSION MANAGEMENT (ADMIN)
 // =====================================================

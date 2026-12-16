@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { subcategoryController } from "../controllers";
-import { validate } from "../middlewares";
+import { authenticateMiddleware, requirePermission, validate } from "../middlewares";
 import {
   CreateSubcategorySchema,
   UpdateSubcategorySchema,
@@ -12,14 +12,14 @@ const router = Router();
 // =====================================================
 // GET ALL SUBCATEGORIES
 // =====================================================
-router.get("/", (req, res, next) =>
+router.get("/", authenticateMiddleware, requirePermission(["READ_CATEGORY"]), (req, res, next) =>
   subcategoryController.getAllSubcategories(req, res, next)
 );
 
 // =====================================================
 // GET SUBCATEGORY BY ID
 // =====================================================
-router.get("/:id", (req, res, next) =>
+router.get("/:id", authenticateMiddleware, requirePermission(["READ_CATEGORY"]), (req, res, next) =>
   subcategoryController.getSubcategoryById(req, res, next)
 );
 
@@ -28,6 +28,8 @@ router.get("/:id", (req, res, next) =>
 // =====================================================
 router.post(
   "/",
+  authenticateMiddleware,
+  requirePermission(["CREATE_CATEGORY"]),
   validate(CreateSubcategorySchema),
   (req, res, next) =>
     subcategoryController.createSubcategory(req, res, next)
@@ -38,6 +40,8 @@ router.post(
 // =====================================================
 router.put(
   "/:id",
+  authenticateMiddleware,
+  requirePermission(["UPDATE_CATEGORY"]),
   validate(UpdateSubcategorySchema),
   (req, res, next) =>
     subcategoryController.updateSubcategory(req, res, next)
@@ -46,14 +50,14 @@ router.put(
 // =====================================================
 // DELETE SUBCATEGORY (SOFT DELETE)
 // =====================================================
-router.delete("/:id", (req, res, next) =>
+router.delete("/:id", authenticateMiddleware, requirePermission(["DELETE_CATEGORY"]), (req, res, next) =>
   subcategoryController.deleteSubcategory(req, res, next)
 );
 
 // =====================================================
 // GET SUBCATEGORIES BY CATEGORY
 // =====================================================
-router.get("/category/:category_id", (req, res, next) =>
+router.get("/category/:category_id", authenticateMiddleware, requirePermission(["READ_CATEGORY"]), (req, res, next) =>
   subcategoryController.getByCategory(req, res, next)
 );
 

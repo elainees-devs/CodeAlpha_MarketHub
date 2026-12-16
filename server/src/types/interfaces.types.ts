@@ -179,11 +179,36 @@ export interface IUserRole {
 export interface IUserPermission {
   user_id: number;
   permission_id: number;
+  expires_at: Date | null;
+  reason: string | null;
+  granted_by: number | null;
+  created_at: Date;
 }
 
 export interface IRolePermission {
   role_id: number;
   permission_id: number;
+  expires_at: Date | null;
+  reason: string | null;
+  granted_by: number | null;
+  created_at: Date;
+}
+
+export interface IPermissionAuditLog {
+  id: string;
+  actor_user_id: number | null;
+  target_user_id: number | null;
+  target_role_id: number | null;
+  action: "GRANT" | "REVOKE" | "DENY_PERMISSION" | "DENY_OWNERSHIP";
+  resource_type: string;
+  resource_id: string | null;
+  permission: string | null;
+  reason: string | null;
+  ip_address: string | null;
+  user_agent: string | null;
+  status: "SUCCESS" | "FAILURE";
+  details: Record<string, unknown> | null;
+  timestamp: Date;
 }
 
 export interface IAuthUser {

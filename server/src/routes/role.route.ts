@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { roleController } from "../controllers";
+import { roleController, permissionController } from "../controllers";
 import {
   authenticateMiddleware,
   requirePermission,
@@ -14,6 +14,13 @@ import {
 } from "../schemas";
 
 const router = Router();
+
+router.post(
+  "/:roleId/apply-preset",
+  authenticateMiddleware,
+  requirePermission(["MANAGE_ROLES", "MANAGE_PERMISSIONS"]),
+  (req, res, next) => permissionController.applyRolePreset(req, res, next)
+);
 
 // =====================================================
 // GET ALL ROLES

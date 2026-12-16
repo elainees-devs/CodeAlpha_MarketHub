@@ -2,6 +2,7 @@ import { Response, NextFunction } from "express";
 import { ApiError, prisma } from "../utils";
 import { AuthRequest } from "./auth.middleware";
 import { logPermissionAudit } from "../utils/permissionAudit";
+import { permissionCache } from "../utils/permissionCache";
 
 /**
  * Check if user has required permission
@@ -67,6 +68,10 @@ export const requirePermission = (requiredPermissions: string[]) => {
  */
 export async function getUserPermissions(userId: number): Promise<string[]> {
   try {
+    const useCache = process.env.NODE_ENV !== "test";
+    const cached = useCache ? permissionCache.get(userId) : null;
+    if (cached) return cached;
+
     // Get permissions through roles
     const rolePermissions = await prisma.user_roles.findMany({
       where: { user_id: userId },
@@ -116,7 +121,9 @@ export async function getUserPermissions(userId: number): Promise<string[]> {
       ...permissionsFromUser,
     ]);
 
-    return Array.from(allPermissions);
+    const result = Array.from(allPermissions);
+    if (useCache) permissionCache.set(userId, result);
+    return result;
   } catch (error) {
     console.error(`Error fetching permissions for user ${userId}:`, error);
     return [];
