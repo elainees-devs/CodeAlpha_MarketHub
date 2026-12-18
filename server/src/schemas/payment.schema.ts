@@ -26,9 +26,8 @@ export const PaymentSchema = z.object({
  * Create Payment Schema
  */
 export const CreatePaymentSchema = z.object({
-  order_id: z.number(),
   provider: z.enum(PAYMENT_PROVIDERS),
-  amount: z.number().positive(),
+  phone: z.string().trim().min(1).optional(),
 });
 
 /**

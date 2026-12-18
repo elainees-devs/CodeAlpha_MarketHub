@@ -6,6 +6,7 @@ import HomeButton from "../components/shared/HomeButton";
 import { useAppDispatch } from "../app/hooks";
 import { logout } from "../features/auth/authSlice";
 import { clearPermissions } from "../features/auth/permissionSlice";
+import { paymentApi, type Payment, type PaymentMethod } from "../services/paymentService";
 
 // ==============================
 // SAFE NORMALIZER TYPE
@@ -47,9 +48,17 @@ const OrderSuccess: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const dispatch = useAppDispatch();
-  const passedOrder = (location.state as { order?: Order } | null)?.order ?? null;
+  const navigationState = location.state as {
+    order?: Order;
+    paymentMethod?: PaymentMethod;
+    paymentStatus?: Payment["status"];
+    payment?: Payment;
+  } | null;
+  const passedOrder = navigationState?.order ?? null;
 
   const [order, setOrder] = useState<Order | null>(passedOrder);
+  const [payment, setPayment] = useState<Payment | null>(navigationState?.payment ?? null);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(navigationState?.paymentMethod ?? "COD");
   const [loading, setLoading] = useState<boolean>(!passedOrder);
   const [error, setError] = useState<string | null>(null);
 
@@ -80,6 +89,16 @@ const OrderSuccess: React.FC = () => {
 
         const data = await orderApi.getOrderById(orderId);
         setOrder(data);
+
+        try {
+          const paymentData = await paymentApi.getPaymentStatusForOrder(orderId);
+          setPayment(paymentData);
+          if (paymentData?.provider) {
+            setPaymentMethod(paymentData.provider);
+          }
+        } catch {
+          setPayment(null);
+        }
       } catch {
         setError("Failed to load order details");
       } finally {
@@ -113,12 +132,19 @@ const OrderSuccess: React.FC = () => {
       </button>
 
       <div className="w-full max-w-5xl text-center">
-        <h1 className="text-2xl font-bold text-green-600">
-          Order Successful 🎉
+        <h1 className={`text-2xl font-bold ${paymentMethod === "COD" || payment?.status === "COMPLETED" ? "text-green-600" : "text-amber-700"}`}>
+          {paymentMethod === "COD"
+            ? "Order Received"
+            : payment?.status === "COMPLETED"
+              ? "Payment Successful"
+              : "Payment Pending"}
         </h1>
 
         <p className="mt-2">Order ID: #{order.id}</p>
-        <p>Status: {order.status}</p>
+        <p>Order status: {order.status}</p>
+        <p>Payment method: {paymentMethod === "COD" ? "Cash on Delivery" : paymentMethod}</p>
+        <p>Payment status: {paymentMethod === "COD" ? "PENDING" : (payment?.status ?? "PENDING")}</p>
+        {payment?.transaction_ref && <p>Transaction reference: {payment.transaction_ref}</p>}
 
         <div className="mt-4 mx-auto max-w-sm space-y-2 text-left">
           <div className="flex justify-between">

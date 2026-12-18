@@ -8,8 +8,11 @@ import ShipmentForm from "../components/checkout/ShipmentForm";
 import BackButton from "../components/shared/BackButton";
 import PlaceOrderButton from "../components/checkout/PlaceOrderButton";
 import type { ShipmentFormData } from "../features/shipment/types";
+import { paymentApi, type PaymentMethod } from "../services/paymentService";
 
-type Step = "review" | "details" | "confirm";
+
+type Step = "review" | "details" | "confirm" | "payment";
+type PaymentState = "IDLE" | "PAYMENT_PENDING" | "PAYMENT_PROCESSING" | "PAYMENT_SUCCESS" | "PAYMENT_FAILED";
 
 const Checkout: React.FC = () => {
   const navigate = useNavigate();
@@ -21,6 +24,10 @@ const Checkout: React.FC = () => {
   const [pricingError, setPricingError] = useState<string | null>(null);
   const [pricing, setPricing] = useState<CheckoutPricing | null>(null);
   const [step, setStep] = useState<Step>("review");
+  const [paymentState, setPaymentState] = useState<PaymentState>("IDLE");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("COD");
+  const [createdOrderId, setCreatedOrderId] = useState<number | null>(null);
+  const [paymentError, setPaymentError] = useState<string | null>(null);
 
   const [shipmentData, setShipmentData] = useState<ShipmentFormData | null>(null);
 
@@ -59,6 +66,40 @@ const Checkout: React.FC = () => {
     };
   }, [cart]);
 
+  useEffect(() => {
+    if (!createdOrderId || step !== "payment") return;
+
+    let cancelled = false;
+    const pollPayment = async () => {
+      try {
+        const payment = await paymentApi.getPaymentStatusForOrder(createdOrderId);
+        if (cancelled || !payment) return;
+
+        if (payment.status === "COMPLETED") {
+          setPaymentState("PAYMENT_SUCCESS");
+          dispatch(clearCart());
+          navigate(`/order-success/${createdOrderId}`, {
+            state: { paymentMethod, paymentStatus: payment.status, payment },
+          });
+        } else if (payment.status === "FAILED" || payment.status === "CANCELLED") {
+          setPaymentState("PAYMENT_FAILED");
+          setPaymentError("The payment was not completed. You can retry without placing a duplicate order.");
+        } else {
+          setPaymentState("PAYMENT_PENDING");
+        }
+      } catch {
+        // Keep the current UI state while provider status is unavailable.
+      }
+    };
+
+    void pollPayment();
+    const intervalId = window.setInterval(() => void pollPayment(), 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [createdOrderId, dispatch, navigate, paymentMethod, step]);
+
   // ==============================
   // PLACE ORDER
   // ==============================
@@ -90,8 +131,16 @@ const Checkout: React.FC = () => {
         throw new Error("Order was not confirmed by the server");
       }
 
-      dispatch(clearCart());
-      navigate(`/order-success/${order.id}`, { state: { order } });
+      setCreatedOrderId(order.id);
+
+      if (paymentMethod === "COD") {
+        dispatch(clearCart());
+        navigate(`/order-success/${order.id}`, { state: { order, paymentMethod: "COD", paymentStatus: "PENDING" } });
+        return;
+      }
+
+      setPaymentState("PAYMENT_PENDING");
+      setStep("payment");
     } catch (error) {
       console.error(error);
       alert("Checkout failed");
@@ -100,7 +149,39 @@ const Checkout: React.FC = () => {
     }
   };
 
-  if (cart.length === 0) {
+  const handlePayment = async () => {
+    if (!createdOrderId || loading) return;
+    if (paymentMethod === "COD") return;
+
+    try {
+      setLoading(true);
+      setPaymentError(null);
+      setPaymentState("PAYMENT_PROCESSING");
+
+      const payment = await paymentApi.createPayment(createdOrderId, {
+        provider: paymentMethod,
+        phone: shipmentData?.phone,
+      });
+
+      if (payment.status === "COMPLETED") {
+        setPaymentState("PAYMENT_SUCCESS");
+        dispatch(clearCart());
+        navigate(`/order-success/${createdOrderId}`, {
+          state: { paymentMethod, paymentStatus: payment.status, payment },
+        });
+        return;
+      }
+
+      setPaymentState("PAYMENT_PENDING");
+    } catch (error: unknown) {
+      setPaymentState("PAYMENT_FAILED");
+      setPaymentError(error instanceof Error ? error.message : "Payment initiation failed");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (cart.length === 0 && step !== "payment") {
     return <p className="p-6">Your cart is empty</p>;
   }
 
@@ -139,6 +220,15 @@ const Checkout: React.FC = () => {
         >
           3. Confirm
         </button>
+
+        {createdOrderId && (
+          <button
+            onClick={() => setStep("payment")}
+            className={step === "payment" ? "font-bold" : ""}
+          >
+            4. Payment
+          </button>
+        )}
       </div>
 
       {/* ===================== */}
@@ -229,11 +319,65 @@ const Checkout: React.FC = () => {
             </>
           )}
 
+          <div className="space-y-3">
+            <p className="text-sm font-semibold">Payment Method</p>
+            <div className="grid gap-2 sm:grid-cols-3">
+              <button
+                type="button"
+                onClick={() => setPaymentMethod("MPESA")}
+                className={`border px-3 py-2 ${paymentMethod === "MPESA" ? "border-green-600 font-bold" : ""}`}
+              >
+                M-Pesa
+              </button>
+              <button
+                type="button"
+                disabled
+                className="border px-3 py-2 text-gray-400 cursor-not-allowed"
+              >
+                Card (not configured)
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaymentMethod("COD")}
+                className={`border px-3 py-2 ${paymentMethod === "COD" ? "border-green-600 font-bold" : ""}`}
+              >
+                Cash on Delivery
+              </button>
+            </div>
+          </div>
+
           <PlaceOrderButton
             onClick={handlePlaceOrder}
             loading={loading}
             disabled={loading || pricingLoading || !pricing}
           />
+        </div>
+      )}
+
+      {step === "payment" && (
+        <div className="border p-4 space-y-4">
+          <h2 className="text-lg font-semibold">Complete Payment</h2>
+          <p>Order #{createdOrderId} was created successfully.</p>
+
+          {paymentMethod === "MPESA" && (
+            <p className="text-sm text-gray-600">
+              M-Pesa phone: {shipmentData?.phone || "Not provided"}
+            </p>
+          )}
+
+          {paymentError && <p className="text-red-600">{paymentError}</p>}
+          {paymentState === "PAYMENT_PENDING" && (
+            <p className="text-amber-700">Waiting for a payment provider response.</p>
+          )}
+
+          <button
+            type="button"
+            onClick={handlePayment}
+            disabled={loading || paymentState === "PAYMENT_PROCESSING"}
+            className="w-full py-3 rounded-md bg-green-600 text-white disabled:bg-gray-400"
+          >
+            {loading ? "Processing Payment..." : "Retry / Initiate Payment"}
+          </button>
         </div>
       )}
     </div>

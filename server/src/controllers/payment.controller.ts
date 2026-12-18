@@ -1,6 +1,19 @@
 import { Request, Response, NextFunction } from "express";
+import { createHmac, timingSafeEqual } from "crypto";
 import { paymentService } from "../services";
 import { ApiError } from "../utils";
+import type { CreatePaymentInput } from "../schemas/payment.schema";
+
+const constantTimeCompare = (left: string, right: string): boolean => {
+  const leftBuffer = Buffer.from(left);
+  const rightBuffer = Buffer.from(right);
+  if (leftBuffer.length !== rightBuffer.length) return false;
+  return timingSafeEqual(leftBuffer, rightBuffer);
+};
+
+const normalizeSignature = (signature: string): string => {
+  return signature.startsWith("sha256=") ? signature.slice(7) : signature;
+};
 
 class PaymentController {
   // =====================================================
@@ -55,22 +68,18 @@ class PaymentController {
   async createPayment(req: Request, res: Response, next: NextFunction) {
   try {
     const order_id = Number(req.params.order_id);
-    const { amount, provider, transaction_ref } = req.body;
-
+    const { provider, phone } = req.body;
     const user_id = (req as any).user?.id;
 
-    if (!order_id || !amount || !provider || !user_id) {
+    if (!order_id || !provider || !user_id) {
       return next(
-        new ApiError(
-          400,
-          "order_id, amount, provider, and user_id are required"
-        )
+        new ApiError(400, "order_id, provider, and user_id are required")
       );
     }
 
     const payment = await paymentService.createPayment(
       order_id,
-      { amount, provider, user_id, order_id },
+      { provider, phone, user_id, order_id } as CreatePaymentInput & { user_id: number },
       user_id,
       (req as any).session_id
     );
@@ -80,9 +89,59 @@ class PaymentController {
       data: payment,
     });
   } catch (error: any) {
-    return next(new ApiError(400, error.message));
+    return next(new ApiError(error.statusCode || 400, error.message));
   }
 }
+
+  async handleMpesaCallback(req: Request, res: Response, next: NextFunction) {
+    try {
+      const signatureHeader = String(req.headers["x-mpesa-signature"] ?? "");
+      const callbackSecret = process.env.MPESA_CALLBACK_SECRET;
+      const configuredToken = process.env.MPESA_CALLBACK_TOKEN;
+
+      if (callbackSecret) {
+        const rawBody =
+          (req as Request & { rawBody?: string }).rawBody ??
+          JSON.stringify(req.body ?? {});
+        const expectedSignature = createHmac("sha256", callbackSecret)
+          .update(rawBody)
+          .digest("hex");
+
+        if (
+          !signatureHeader ||
+          !constantTimeCompare(
+            normalizeSignature(signatureHeader),
+            expectedSignature,
+          )
+        ) {
+          return next(new ApiError(401, "Invalid M-Pesa callback signature"));
+        }
+      } else if (configuredToken && signatureHeader !== configuredToken) {
+        return next(new ApiError(401, "Unauthorized M-Pesa callback"));
+      }
+
+      await paymentService.handleMpesaCallback(req.body);
+      return res.status(200).json({ success: true, message: "M-Pesa callback processed" });
+    } catch (error: any) {
+      return next(new ApiError(error.statusCode || 400, error.message));
+    }
+  }
+
+  async getPaymentStatusForOrder(req: Request, res: Response, next: NextFunction) {
+    try {
+      const orderId = Number(req.params.order_id);
+      const userId = (req as any).user?.id;
+      const payment = await paymentService.getPaymentStatusForOrder(orderId, userId);
+
+      return res.status(200).json({
+        success: true,
+        message: "Payment status retrieved successfully",
+        data: payment,
+      });
+    } catch (error: any) {
+      return next(new ApiError(error.statusCode || 404, error.message));
+    }
+  }
 
 // =====================================================
 // MARK PAYMENT SUCCESS

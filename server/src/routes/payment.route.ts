@@ -8,6 +8,11 @@ import {
 
 const router = Router();
 
+router.post(
+  "/callback/mpesa",
+  (req, res, next) => paymentController.handleMpesaCallback(req, res, next)
+);
+
 // =====================================================
 // GET PAYMENT BY ID (ADMIN / STAFF / OWNER ONLY)
 // =====================================================
@@ -30,13 +35,19 @@ router.get(
 
 // =====================================================
 // CREATE PAYMENT (FOR ORDER)
+// Authenticated customers are allowed; ownership is enforced in service.
 // =====================================================
 router.post(
   "/order/:order_id",
   authenticateMiddleware,
-  requirePermission(["PROCESS_PAYMENT"]),
   validate(CreatePaymentSchema),
   (req, res, next) => paymentController.createPayment(req, res, next)
+);
+
+router.get(
+  "/order/:order_id/status",
+  authenticateMiddleware,
+  (req, res, next) => paymentController.getPaymentStatusForOrder(req, res, next)
 );
 
 // =====================================================

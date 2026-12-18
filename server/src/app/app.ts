@@ -23,7 +23,14 @@ app.use(
 // =====================================================
 // Middleware
 // =====================================================
-app.use(express.json());
+app.use(
+  express.json({
+    verify: (req, _res, buf) => {
+      (req as express.Request & { rawBody?: string }).rawBody =
+        buf.toString("utf8");
+    },
+  }),
+);
 app.use(express.urlencoded({ extended: true }));
 app.use((req, res, next) => {
   const requestId = String(req.headers["x-request-id"] || randomUUID());
