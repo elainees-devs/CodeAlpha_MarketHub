@@ -50,6 +50,7 @@ export type CreateOrderPayload = {
   customer_name: string;
   customer_email: string;
   city: string;
+  payment_method?: "MPESA" | "COD";
 
   cartItems: {
     product_id: number;

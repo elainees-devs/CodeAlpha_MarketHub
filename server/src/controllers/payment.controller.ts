@@ -104,6 +104,10 @@ class PaymentController {
       const callbackSecret = process.env.MPESA_CALLBACK_SECRET;
       const configuredToken = process.env.MPESA_CALLBACK_TOKEN;
 
+      if (process.env.MPESA_ENVIRONMENT === "production" && !callbackSecret && !configuredToken) {
+        return next(new ApiError(503, "M-Pesa callback authentication is not configured"));
+      }
+
       if (callbackSecret) {
         const rawBody =
           (req as Request & { rawBody?: string }).rawBody ??

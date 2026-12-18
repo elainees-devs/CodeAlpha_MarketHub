@@ -75,7 +75,7 @@ const Checkout: React.FC = () => {
         const payment = await paymentApi.getPaymentStatusForOrder(createdOrderId);
         if (cancelled || !payment) return;
 
-        if (payment.status === "COMPLETED") {
+        if (payment.status === "SUCCESS" || payment.status === "COMPLETED") {
           setPaymentState("PAYMENT_SUCCESS");
           dispatch(clearCart());
           navigate(`/order-success/${createdOrderId}`, {
@@ -118,6 +118,7 @@ const Checkout: React.FC = () => {
         customer_name: shipmentData.customer_name,
         customer_email: shipmentData.customer_email,
         city: shipmentData.city,
+        payment_method: paymentMethod === "COD" ? "COD" : "MPESA",
 
         cartItems: cart.map((item) => ({
           product_id: item.id,
@@ -163,7 +164,7 @@ const Checkout: React.FC = () => {
         phone: shipmentData?.phone,
       });
 
-      if (payment.status === "COMPLETED") {
+      if (payment.status === "SUCCESS" || payment.status === "COMPLETED") {
         setPaymentState("PAYMENT_SUCCESS");
         dispatch(clearCart());
         navigate(`/order-success/${createdOrderId}`, {

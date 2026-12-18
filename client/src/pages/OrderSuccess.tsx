@@ -132,10 +132,10 @@ const OrderSuccess: React.FC = () => {
       </button>
 
       <div className="w-full max-w-5xl text-center">
-        <h1 className={`text-2xl font-bold ${paymentMethod === "COD" || payment?.status === "COMPLETED" ? "text-green-600" : "text-amber-700"}`}>
+        <h1 className={`text-2xl font-bold ${paymentMethod === "COD" || payment?.status === "SUCCESS" || payment?.status === "COMPLETED" ? "text-green-600" : "text-amber-700"}`}>
           {paymentMethod === "COD"
             ? "Order Received"
-            : payment?.status === "COMPLETED"
+            : payment?.status === "SUCCESS" || payment?.status === "COMPLETED"
               ? "Payment Successful"
               : "Payment Pending"}
         </h1>

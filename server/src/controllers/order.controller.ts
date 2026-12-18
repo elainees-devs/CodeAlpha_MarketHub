@@ -249,6 +249,7 @@ class OrderController {
         customer_name,
         customer_email,
         city,
+        payment_method,
         cartItems,
       } = req.body;
 
@@ -279,6 +280,7 @@ class OrderController {
         customer_name,
         customer_email,
         city,
+        payment_method,
         cartItems,
       });
 

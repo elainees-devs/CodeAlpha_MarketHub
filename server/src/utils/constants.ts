@@ -137,6 +137,7 @@ export const PAYMENT_PROVIDERS = [
   "MPESA",
   "STRIPE",
   "PAYPAL",
+  "COD",
 ] as const;
 
 export type PaymentProvider = (typeof PAYMENT_PROVIDERS)[number];

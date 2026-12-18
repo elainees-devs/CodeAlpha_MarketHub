@@ -84,74 +84,97 @@ class PaymentService {
     changed_by?: number,
     session_id?: string,
   ): Promise<PaymentResponse> {
-    const order = await prisma.orders.findUnique({ where: { id: order_id } });
-
-    if (!order) throw new ApiError(404, "Order not found");
-    if (order.user_id !== data.user_id) throw new ApiError(403, "Forbidden: order does not belong to this user");
-    if (order.status === "CANCELLED") throw new ApiError(409, "Cannot pay for a cancelled order");
-
-    if (data.idempotency_key) {
-      const existingByKey = await prisma.payments.findFirst({
-        where: { customer_id: data.user_id, idempotency_key: data.idempotency_key },
-      });
-      if (existingByKey) return mapPayment(existingByKey as PaymentEntity);
-    }
-
-    const existingCompleted = await prisma.payments.findFirst({
-      where: { order_id, status: { in: [payment_status.SUCCESS, payment_status.COMPLETED] } },
-    });
-    if (existingCompleted) throw new ApiError(409, "This order has already been paid");
-
-    const existingPending = await prisma.payments.findFirst({
-      where: {
-        order_id,
-        provider: data.provider as payment_provider,
-        status: { in: [payment_status.PENDING, payment_status.PROCESSING] },
-      },
-      orderBy: { created_at: "desc" },
-    });
-    if (existingPending) return mapPayment(existingPending as PaymentEntity);
-
-    if (data.provider === "MPESA") {
-      const required = ["MPESA_CONSUMER_KEY", "MPESA_CONSUMER_SECRET", "MPESA_SHORTCODE", "MPESA_PASSKEY", "MPESA_CALLBACK_URL"];
-      const missing = required.filter((name) => !process.env[name]);
-      if (missing.length > 0) {
-        throw new ApiError(503, `M-Pesa is not configured. Missing: ${missing.join(", ")}`);
-      }
-    } else {
+    if (data.provider !== "MPESA") {
       throw new ApiError(503, `${data.provider} is not configured for live payments`);
     }
 
-    const payment = await prisma.payments.create({
-      data: {
-        order_id,
-        amount: order.total,
-        customer_id: data.user_id,
-        idempotency_key: data.idempotency_key ?? null,
-        provider: data.provider as payment_provider,
-        transaction_ref: randomUUID(),
-        status: payment_status.PENDING,
-        attempt_count: 1,
-      },
+    const required = ["MPESA_CONSUMER_KEY", "MPESA_CONSUMER_SECRET", "MPESA_SHORTCODE", "MPESA_PASSKEY", "MPESA_CALLBACK_URL"];
+    const missing = required.filter((name) => !process.env[name]);
+    if (missing.length > 0) {
+      throw new ApiError(503, `M-Pesa is not configured. Missing: ${missing.join(", ")}`);
+    }
+
+    const initiated = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(${order_id}::integer)`;
+
+      const order = await tx.orders.findUnique({ where: { id: order_id } });
+      if (!order) throw new ApiError(404, "Order not found");
+      if (order.user_id !== data.user_id) throw new ApiError(403, "Forbidden: order does not belong to this user");
+      if (order.status === "CANCELLED") throw new ApiError(409, "Cannot pay for a cancelled order");
+
+      if (data.idempotency_key) {
+        const existingByKey = await tx.payments.findFirst({
+          where: { customer_id: data.user_id, idempotency_key: data.idempotency_key },
+        });
+        if (existingByKey) return { payment: existingByKey, initiate: false };
+      }
+
+      const existingCompleted = await tx.payments.findFirst({
+        where: { order_id, status: { in: [payment_status.SUCCESS, payment_status.COMPLETED] } },
+      });
+      if (existingCompleted) throw new ApiError(409, "This order has already been paid");
+
+      const unresolved = await tx.payments.findFirst({
+        where: {
+          order_id,
+          provider: payment_provider.MPESA,
+          status: { in: [payment_status.PENDING, payment_status.PROCESSING, payment_status.UNKNOWN] },
+        },
+        orderBy: { created_at: "desc" },
+      });
+      if (unresolved) return { payment: unresolved, initiate: false };
+
+      const latestAttempt = await tx.payments.findFirst({
+        where: { order_id, provider: payment_provider.MPESA },
+        orderBy: { created_at: "desc" },
+        select: { attempt_count: true },
+      });
+
+      const payment = await tx.payments.create({
+        data: {
+          order_id,
+          amount: order.total,
+          customer_id: data.user_id,
+          idempotency_key: data.idempotency_key ?? null,
+          provider: payment_provider.MPESA,
+          transaction_ref: randomUUID(),
+          status: payment_status.PENDING,
+          attempt_count: latestAttempt ? latestAttempt.attempt_count + 1 : 1,
+        },
+      });
+
+      return { payment, initiate: true };
     });
 
+    if (!initiated.initiate) return mapPayment(initiated.payment as PaymentEntity);
+
+    const payment = initiated.payment;
     if (data.provider === "MPESA") {
       try {
-        const mpesaPayment = await this.initiateMpesaStkPush(payment, data.phone, order.total);
+        const mpesaPayment = await this.initiateMpesaStkPush(payment, data.phone, payment.amount);
         await prisma.payments.update({
           where: { id: payment.id },
           data: {
             status: payment_status.PROCESSING,
             transaction_ref: mpesaPayment.checkoutRequestId,
+            merchant_request_id: mpesaPayment.merchantRequestId,
+            checkout_request_id: mpesaPayment.checkoutRequestId,
           },
         });
         payment.transaction_ref = mpesaPayment.checkoutRequestId;
         payment.status = payment_status.PROCESSING;
       } catch (error: unknown) {
-        await prisma.payments.update({
-          where: { id: payment.id },
-          data: { status: payment_status.FAILED },
-        });
+        if (error instanceof ApiError && error.statusCode === 400) {
+          await prisma.payments.update({
+            where: { id: payment.id },
+            data: { status: payment_status.FAILED, failure_reason: error.message },
+          });
+        } else {
+          await prisma.payments.update({
+            where: { id: payment.id },
+            data: { status: payment_status.UNKNOWN, failure_reason: "M-Pesa response was unavailable" },
+          });
+        }
         throw error instanceof ApiError
           ? error
           : new ApiError(502, "M-Pesa STK Push initiation failed");
@@ -175,7 +198,7 @@ class PaymentService {
     _payment: { id: number },
     phone: string | undefined,
     amount: { toString: () => string },
-  ): Promise<{ checkoutRequestId: string }> {
+  ): Promise<{ merchantRequestId: string; checkoutRequestId: string }> {
     if (!phone) throw new ApiError(400, "M-Pesa phone number is required");
 
     let normalizedPhone = phone.replace(/\D/g, "");
@@ -227,9 +250,94 @@ class PaymentService {
     );
 
     const checkoutRequestId = stkResponse.data?.CheckoutRequestID as string | undefined;
+    const merchantRequestId = stkResponse.data?.MerchantRequestID as string | undefined;
     if (!checkoutRequestId) throw new ApiError(502, "M-Pesa did not return a checkout reference");
 
-    return { checkoutRequestId };
+    return { merchantRequestId: merchantRequestId ?? "", checkoutRequestId };
+  }
+
+  private async reconcileMpesaPayment(payment: {
+    id: number;
+    order_id: number;
+    checkout_request_id: string | null;
+    transaction_ref: string;
+  }): Promise<void> {
+    const checkoutRequestId = payment.checkout_request_id ?? payment.transaction_ref;
+    if (!checkoutRequestId) return;
+
+    const environment = process.env.MPESA_ENVIRONMENT === "production" ? "production" : "sandbox";
+    const baseUrl = environment === "production"
+      ? "https://api.safaricom.co.ke"
+      : "https://sandbox.safaricom.co.ke";
+
+    try {
+      const auth = Buffer.from(
+        `${process.env.MPESA_CONSUMER_KEY}:${process.env.MPESA_CONSUMER_SECRET}`,
+      ).toString("base64");
+      const tokenResponse = await axios.get(`${baseUrl}/oauth/v1/generate?grant_type=client_credentials`, {
+        headers: { Authorization: `Basic ${auth}` },
+        timeout: 10000,
+      });
+      const accessToken = tokenResponse.data?.access_token as string | undefined;
+      if (!accessToken) return;
+
+      const timestamp = new Date().toISOString().replace(/[-T:.Z]/g, "").slice(0, 14);
+      const password = Buffer.from(
+        `${process.env.MPESA_SHORTCODE}${process.env.MPESA_PASSKEY}${timestamp}`,
+      ).toString("base64");
+
+      const queryResponse = await axios.post(
+        `${baseUrl}/mpesa/stkpushquery/v1/query`,
+        {
+          BusinessShortCode: process.env.MPESA_SHORTCODE,
+          Password: password,
+          Timestamp: timestamp,
+          CheckoutRequestID: checkoutRequestId,
+        },
+        { headers: { Authorization: `Bearer ${accessToken}` }, timeout: 15000 },
+      );
+
+      const resultCode = Number(queryResponse.data?.ResultCode);
+      const resultDesc = String(queryResponse.data?.ResultDesc ?? "M-Pesa transaction outcome unavailable");
+
+      await prisma.$transaction(async (tx) => {
+        const current = await tx.payments.findUnique({ where: { id: payment.id } });
+        if (!current || current.status === payment_status.SUCCESS || current.status === payment_status.COMPLETED || current.status === payment_status.REFUNDED) return;
+
+        if (resultCode === 0) {
+          await tx.payments.update({
+            where: { id: payment.id },
+            data: {
+              status: payment_status.SUCCESS,
+              checkout_request_id: checkoutRequestId,
+              paid_at: new Date(),
+              failure_reason: null,
+            },
+          });
+          await tx.orders.update({ where: { id: payment.order_id }, data: { status: "CONFIRMED" } });
+        } else if (resultCode === 1032) {
+          await tx.payments.update({
+            where: { id: payment.id },
+            data: { status: payment_status.CANCELLED, failure_reason: resultDesc },
+          });
+        } else if (resultCode === 1037) {
+          await tx.payments.update({
+            where: { id: payment.id },
+            data: { status: payment_status.UNKNOWN, failure_reason: resultDesc },
+          });
+        } else if (Number.isFinite(resultCode)) {
+          await tx.payments.update({
+            where: { id: payment.id },
+            data: { status: payment_status.FAILED, failure_reason: resultDesc },
+          });
+        }
+      });
+    } catch {
+      await prisma.payments.update({
+        where: { id: payment.id },
+        data: { status: payment_status.UNKNOWN, failure_reason: "M-Pesa reconciliation unavailable" },
+      });
+    }
   }
   // =====================================================
   async updatePayment(
@@ -287,16 +395,28 @@ class PaymentService {
     if (!stk?.CheckoutRequestID) throw new ApiError(400, "Invalid M-Pesa callback");
 
     const payment = await prisma.payments.findFirst({
-      where: { transaction_ref: stk.CheckoutRequestID },
+      where: {
+        OR: [
+          { transaction_ref: stk.CheckoutRequestID },
+          { checkout_request_id: stk.CheckoutRequestID },
+        ],
+      },
       include: { orders: true },
     });
     if (!payment) throw new ApiError(404, "M-Pesa payment not found");
-    if (payment.status === payment_status.COMPLETED) return;
+    if (payment.status === payment_status.SUCCESS || payment.status === payment_status.COMPLETED || payment.status === payment_status.REFUNDED) return;
 
     if (stk.ResultCode !== 0) {
       await prisma.payments.update({
         where: { id: payment.id },
-        data: { status: payment_status.FAILED },
+        data: {
+          status: stk.ResultCode === 1032
+            ? payment_status.CANCELLED
+            : stk.ResultCode === 1037
+              ? payment_status.UNKNOWN
+              : payment_status.FAILED,
+          failure_reason: stk.ResultDesc ?? null,
+        },
       });
       return;
     }
@@ -310,15 +430,29 @@ class PaymentService {
       throw new ApiError(400, "M-Pesa callback amount does not match the order total");
     }
 
+    const providerReference = typeof receiptItem?.Value === "string" ? receiptItem.Value.trim() : "";
+    if (!providerReference) {
+      throw new ApiError(400, "M-Pesa callback is missing the receipt number");
+    }
+
+    const existingReceipt = await prisma.payments.findFirst({
+      where: { provider_reference: providerReference, id: { not: payment.id } },
+    });
+    if (existingReceipt) throw new ApiError(409, "M-Pesa receipt has already been processed");
+
     await prisma.$transaction(async (tx) => {
       const current = await tx.payments.findUnique({ where: { id: payment.id } });
-      if (!current || current.status === payment_status.COMPLETED) return;
+      if (!current || current.status === payment_status.SUCCESS || current.status === payment_status.COMPLETED || current.status === payment_status.REFUNDED) return;
 
       await tx.payments.update({
         where: { id: payment.id },
         data: {
-          status: payment_status.COMPLETED,
-          transaction_ref: typeof receiptItem?.Value === "string" ? receiptItem.Value : stk.CheckoutRequestID,
+          status: payment_status.SUCCESS,
+          transaction_ref: stk.CheckoutRequestID,
+          checkout_request_id: stk.CheckoutRequestID,
+          provider_reference: providerReference,
+          paid_at: new Date(),
+          failure_reason: null,
         },
       });
       await tx.orders.update({
@@ -337,6 +471,16 @@ class PaymentService {
       where: { order_id: orderId },
       orderBy: { created_at: "desc" },
     });
+
+    if (
+      payment &&
+      payment.provider === payment_provider.MPESA &&
+      (payment.status === payment_status.PROCESSING || payment.status === payment_status.UNKNOWN)
+    ) {
+      await this.reconcileMpesaPayment(payment);
+      const reconciled = await prisma.payments.findUnique({ where: { id: payment.id } });
+      return reconciled ? mapPayment(reconciled as PaymentEntity) : null;
+    }
 
     return payment ? mapPayment(payment as PaymentEntity) : null;
   }
@@ -361,12 +505,13 @@ class PaymentService {
   const updated = await prisma.$transaction(async (tx) => {
     const current = await tx.payments.findUnique({ where: { id } });
     if (!current) throw new ApiError(404, "Payment not found");
-    if (current.status === payment_status.COMPLETED) return current;
+    if (current.status === payment_status.SUCCESS || current.status === payment_status.COMPLETED || current.status === payment_status.REFUNDED) return current;
 
     const successfulPayment = await tx.payments.update({
       where: { id },
       data: {
-        status: payment_status.COMPLETED,
+        status: payment_status.SUCCESS,
+        paid_at: new Date(),
         ...(transaction_ref ? { transaction_ref } : {}),
       },
     });

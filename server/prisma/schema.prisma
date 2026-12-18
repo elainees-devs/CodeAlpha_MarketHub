@@ -19,6 +19,7 @@ enum payment_provider {
   STRIPE
   MPESA
   PAYPAL
+  COD
 }
 
 enum payment_status {
@@ -351,7 +352,7 @@ model payments {
   transaction_ref     String           @unique
   merchant_request_id String?
   checkout_request_id String?
-  provider_reference  String?
+  provider_reference  String?          @unique
   failure_reason      String?
   attempt_count       Int              @default(1)
   created_at          DateTime         @default(now())

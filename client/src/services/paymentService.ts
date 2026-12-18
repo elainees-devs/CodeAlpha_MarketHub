@@ -15,7 +15,7 @@ export type PaymentStatus =
 export type Payment = {
   id: number;
   order_id: number;
-  provider: Exclude<PaymentMethod, "COD">;
+  provider: PaymentMethod;
   amount: number;
   status: PaymentStatus;
   transaction_ref: string;

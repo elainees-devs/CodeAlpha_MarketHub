@@ -385,6 +385,25 @@ class OrderService {
         });
       }
 
+      if (data.payment_method === "COD" && data.user_id) {
+        await tx.payments.create({
+          data: {
+            order_id: order.id,
+            customer_id: data.user_id,
+            provider: "COD",
+            amount: pricing.total,
+            currency: "KES",
+            status: "PENDING",
+            transaction_ref: `COD-${order.id}-${randomUUID()}`,
+            attempt_count: 1,
+          },
+        });
+        await tx.orders.update({
+          where: { id: order.id },
+          data: { status: order_status.CONFIRMED },
+        });
+      }
+
       if (data.user_id) {
         const cart = await tx.carts.findFirst({
           where: { user_id: data.user_id },

@@ -65,6 +65,58 @@ describe("OrderService checkout pricing", () => {
     expect(transaction.products.findMany).not.toHaveBeenCalled();
   });
 
+  it("creates a pending COD payment and confirms the order in the same transaction", async () => {
+    const transaction = {
+      products: {
+        findMany: jest.fn().mockResolvedValue([{
+          id: 12,
+          name: "COD Product",
+          stock: 10,
+          price: new Decimal("1250.00"),
+          discounts: [],
+        }]),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      orders: {
+        create: jest.fn().mockResolvedValue({ id: 41 }),
+        update: jest.fn().mockResolvedValue({ id: 41, status: "CONFIRMED" }),
+        findUnique: jest.fn().mockResolvedValue({ id: 41, order_items: [] }),
+      },
+      order_items: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      shipments: { create: jest.fn().mockResolvedValue({ id: 8 }) },
+      payments: { create: jest.fn().mockResolvedValue({ id: 9, status: "PENDING" }) },
+      carts: { findFirst: jest.fn().mockResolvedValue(null) },
+      cart_items: { deleteMany: jest.fn() },
+    };
+
+    (prisma.$transaction as jest.Mock).mockImplementation((callback) => callback(transaction));
+
+    await orderService.placeOrder({
+      user_id: 7,
+      payment_method: "COD",
+      shipping_address: "123 Market Street",
+      phone: "254700000000",
+      customer_name: "Test Customer",
+      customer_email: "customer@example.com",
+      city: "Nairobi",
+      cartItems: [{ product_id: 12, quantity: 1 }],
+    });
+
+    expect(transaction.payments.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        order_id: 41,
+        customer_id: 7,
+        provider: "COD",
+        status: "PENDING",
+        amount: new Decimal("1250.00"),
+      }),
+    });
+    expect(transaction.orders.update).toHaveBeenCalledWith({
+      where: { id: 41 },
+      data: { status: "CONFIRMED" },
+    });
+  });
+
   it("derives item prices, discounts, and order total from PostgreSQL products", async () => {
     const databasePrice = new Decimal("1250.00");
     const transaction = {
