@@ -8,6 +8,7 @@ import { payment_provider, payment_status } from "@prisma/client";
 export type PaymentEntity = {
   id: number;
   order_id: number;
+  customer_id: number | null;
   provider: payment_provider;
   amount: Decimal;
   status: payment_status;
@@ -23,6 +24,7 @@ export const mapPayment = (payment: PaymentEntity): IPayment => {
   return {
     id: payment.id,
     order_id: payment.order_id,
+    customer_id: payment.customer_id ?? undefined,
     amount: payment.amount.toNumber(),
     provider: payment.provider,
     status: payment.status,

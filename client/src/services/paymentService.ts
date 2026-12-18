@@ -5,6 +5,8 @@ export type PaymentMethod = "MPESA" | "STRIPE" | "COD";
 export type PaymentStatus =
   | "PENDING"
   | "PROCESSING"
+  | "UNKNOWN"
+  | "SUCCESS"
   | "COMPLETED"
   | "FAILED"
   | "REFUNDED"

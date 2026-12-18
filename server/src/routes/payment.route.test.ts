@@ -53,12 +53,13 @@ describe("payment routes", () => {
 
     const response = await request(app)
       .post("/payments/order/41")
+      .set("Idempotency-Key", "payment-0123456789")
       .send({ provider: "MPESA", phone: "0712345678", amount: 1 });
 
     expect(response.status).toBe(201);
     expect(mockedPaymentService.createPayment).toHaveBeenCalledWith(
       41,
-      expect.objectContaining({ provider: "MPESA", phone: "0712345678", user_id: 7 }),
+      expect.objectContaining({ provider: "MPESA", phone: "0712345678", idempotency_key: "payment-0123456789", user_id: 7 }),
       7,
       undefined,
     );

@@ -77,9 +77,14 @@ class PaymentController {
       );
     }
 
+    const idempotencyKey = req.get("Idempotency-Key")?.trim();
+    if (idempotencyKey && (idempotencyKey.length < 16 || idempotencyKey.length > 128)) {
+      return next(new ApiError(400, "Idempotency-Key must be between 16 and 128 characters"));
+    }
+
     const payment = await paymentService.createPayment(
       order_id,
-      { provider, phone, user_id, order_id } as CreatePaymentInput & { user_id: number },
+      { provider, phone, idempotency_key: idempotencyKey, user_id, order_id } as CreatePaymentInput & { user_id: number },
       user_id,
       (req as any).session_id
     );

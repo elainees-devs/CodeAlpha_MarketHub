@@ -13,6 +13,7 @@ import { Decimal } from "decimal.js";
 export const PaymentSchema = z.object({
   id: z.number(),
   order_id: z.number(),
+  customer_id: z.number().nullable().optional(),
   provider: z.enum(PAYMENT_PROVIDERS),
   amount: z.number().positive(), // Decimal -> number in app layer
   status: z.enum(PAYMENT_STATUS),
@@ -27,6 +28,7 @@ export const PaymentSchema = z.object({
  */
 export const CreatePaymentSchema = z.object({
   provider: z.enum(PAYMENT_PROVIDERS),
+  idempotency_key: z.string().trim().min(16).max(128).optional(),
   phone: z.string().trim().min(1).optional(),
 });
 
@@ -52,6 +54,7 @@ export const DeletePaymentSchema = z.object({
 export const PaymentResponseSchema = z.object({
   id: z.number(),
   order_id: z.number(),
+  customer_id: z.number().nullable().optional(),
   provider: z.enum(PAYMENT_PROVIDERS),
   amount: z.number().positive(),
   status: z.enum(PAYMENT_STATUS),

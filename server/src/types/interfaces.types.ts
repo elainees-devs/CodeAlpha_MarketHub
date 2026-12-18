@@ -105,6 +105,7 @@ export interface ICartItem {
 export interface IOrder {
   id: number;
   user_id: number;
+  checkout_idempotency_key?: string | null;
   subtotal: number;
   discount: number;
   tax: number;
@@ -133,6 +134,7 @@ export interface IOrderItem {
 export interface IPayment {
   id: number;
   order_id: number;
+  customer_id?: number;
   provider: PaymentProvider;
   amount: number;
   status: PaymentStatus

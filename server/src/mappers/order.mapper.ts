@@ -16,6 +16,7 @@ export type OrderItemEntity = {
 export type OrderEntity = {
   id: number;
   user_id: number;
+  checkout_idempotency_key?: string | null;
 
   subtotal: Decimal;
   discount: Decimal;
@@ -59,6 +60,7 @@ export const mapOrder = (o: OrderEntity): IOrder => {
   return {
     id: o.id,
     user_id: o.user_id,
+    checkout_idempotency_key: o.checkout_idempotency_key,
 
     subtotal: Number(o.subtotal),
     discount: Number(o.discount),

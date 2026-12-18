@@ -23,6 +23,48 @@ describe("OrderService checkout pricing", () => {
     delete process.env.CHECKOUT_SHIPPING_FEE;
   });
 
+  it("returns the existing order for a repeated checkout key", async () => {
+    const existingOrder = {
+      id: 41,
+      user_id: 7,
+      checkout_idempotency_key: "checkout-0123456789",
+      order_items: [],
+    };
+    const transaction = {
+      orders: {
+        findFirst: jest.fn().mockResolvedValue(existingOrder),
+      },
+      products: {
+        findMany: jest.fn(),
+      },
+    };
+
+    (prisma.$transaction as jest.Mock).mockImplementation((callback) =>
+      callback(transaction),
+    );
+
+    const result = await orderService.placeOrder({
+      user_id: 7,
+      checkout_idempotency_key: "checkout-0123456789",
+      shipping_address: "123 Market Street",
+      phone: "254700000000",
+      customer_name: "Test Customer",
+      customer_email: "customer@example.com",
+      city: "Nairobi",
+      cartItems: [{ product_id: 12, quantity: 2 }],
+    });
+
+    expect(result).toEqual(existingOrder);
+    expect(transaction.orders.findFirst).toHaveBeenCalledWith({
+      where: {
+        user_id: 7,
+        checkout_idempotency_key: "checkout-0123456789",
+      },
+      include: { order_items: true },
+    });
+    expect(transaction.products.findMany).not.toHaveBeenCalled();
+  });
+
   it("derives item prices, discounts, and order total from PostgreSQL products", async () => {
     const databasePrice = new Decimal("1250.00");
     const transaction = {

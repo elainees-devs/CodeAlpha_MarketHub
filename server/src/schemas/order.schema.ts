@@ -17,6 +17,7 @@ export const OrderSchema = z.object({
   id: z.number(),
 
   user_id: z.number().nullable().optional(),
+  checkout_idempotency_key: z.string().nullable().optional(),
   subtotal: z.number(),
   discount: z.number(),
   tax: z.number(),
@@ -43,6 +44,7 @@ export const OrderSchema = z.object({
 
 export const CreateOrderSchema = z.object({
   user_id: z.number().optional(),
+  checkout_idempotency_key: z.string().trim().min(16).max(128).optional(),
   shipping_address: z.string().trim().min(1).optional(),
   phone: z.string().trim().min(1).optional(),
   customer_name: z.string().trim().min(1).optional(),
@@ -83,6 +85,7 @@ export const DeleteOrderSchema = z.object({
 export const OrderResponseSchema = z.object({
   id: z.number(),
   user_id: z.number().nullable().optional(),
+  checkout_idempotency_key: z.string().nullable().optional(),
   subtotal: z.number(),
   discount: z.number(),
   tax: z.number(),

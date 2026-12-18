@@ -90,8 +90,15 @@ class PaymentService {
     if (order.user_id !== data.user_id) throw new ApiError(403, "Forbidden: order does not belong to this user");
     if (order.status === "CANCELLED") throw new ApiError(409, "Cannot pay for a cancelled order");
 
+    if (data.idempotency_key) {
+      const existingByKey = await prisma.payments.findFirst({
+        where: { customer_id: data.user_id, idempotency_key: data.idempotency_key },
+      });
+      if (existingByKey) return mapPayment(existingByKey as PaymentEntity);
+    }
+
     const existingCompleted = await prisma.payments.findFirst({
-      where: { order_id, status: payment_status.COMPLETED },
+      where: { order_id, status: { in: [payment_status.SUCCESS, payment_status.COMPLETED] } },
     });
     if (existingCompleted) throw new ApiError(409, "This order has already been paid");
 
@@ -117,12 +124,14 @@ class PaymentService {
 
     const payment = await prisma.payments.create({
       data: {
+        order_id,
         amount: order.total,
+        customer_id: data.user_id,
+        idempotency_key: data.idempotency_key ?? null,
         provider: data.provider as payment_provider,
         transaction_ref: randomUUID(),
         status: payment_status.PENDING,
         attempt_count: 1,
-        orders: { connect: { id: order_id } },
       },
     });
 

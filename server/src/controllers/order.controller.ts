@@ -266,8 +266,14 @@ class OrderController {
         return next(new ApiError(400, "Complete all shipping details before placing the order"));
       }
 
+      const idempotencyHeader = req.get("Idempotency-Key")?.trim();
+      if (idempotencyHeader && (idempotencyHeader.length < 16 || idempotencyHeader.length > 128)) {
+        return next(new ApiError(400, "Idempotency-Key must be between 16 and 128 characters"));
+      }
+
       const order = await orderService.placeOrder({
         user_id: userId,
+        checkout_idempotency_key: idempotencyHeader,
         shipping_address,
         phone,
         customer_name,

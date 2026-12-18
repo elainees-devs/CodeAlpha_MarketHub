@@ -307,8 +307,20 @@ class OrderService {
   // PLACE ORDER (CHECKOUT)
   // =====================================================
   async placeOrder(data: CreateOrderInput): Promise<OrderResponse> {
-    return prisma.$transaction(async (tx) => {
-      const productIds = data.cartItems.map((item) => item.product_id);
+    try {
+      return await prisma.$transaction(async (tx) => {
+        if (data.checkout_idempotency_key && data.user_id) {
+          const existing = await tx.orders.findFirst({
+            where: {
+              user_id: data.user_id,
+              checkout_idempotency_key: data.checkout_idempotency_key,
+            },
+            include: { order_items: true },
+          });
+          if (existing) return mapOrder(existing as OrderEntity);
+        }
+
+        const productIds = data.cartItems.map((item) => item.product_id);
       const products = await tx.products.findMany({
         where: { id: { in: productIds } },
         include: { discounts: true },
@@ -342,6 +354,7 @@ class OrderService {
       const order = await tx.orders.create({
         data: {
           user_id: data.user_id ?? null,
+          checkout_idempotency_key: data.checkout_idempotency_key ?? null,
           subtotal: pricing.subtotal,
           discount: pricing.discount,
           tax: pricing.tax,
@@ -386,8 +399,28 @@ class OrderService {
         include: { order_items: true },
       });
 
-      return mapOrder(finalOrder as OrderEntity);
-    });
+        return mapOrder(finalOrder as OrderEntity);
+      });
+    } catch (error: unknown) {
+      if (
+        data.checkout_idempotency_key &&
+        data.user_id &&
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        error.code === "P2002"
+      ) {
+        const existing = await prisma.orders.findFirst({
+          where: {
+            user_id: data.user_id,
+            checkout_idempotency_key: data.checkout_idempotency_key,
+          },
+          include: { order_items: true },
+        });
+        if (existing) return mapOrder(existing as OrderEntity);
+      }
+      throw error;
+    }
   }
 }
 

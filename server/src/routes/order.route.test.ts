@@ -90,6 +90,7 @@ describe("POST /orders/checkout", () => {
 
     const response = await request(app)
       .post("/orders/checkout")
+      .set("Idempotency-Key", "checkout-0123456789")
       .send(checkoutPayload);
 
     expect(response.status).toBe(201);
@@ -99,6 +100,7 @@ describe("POST /orders/checkout", () => {
     });
     expect(mockedOrderService.placeOrder).toHaveBeenCalledWith({
       user_id: 7,
+      checkout_idempotency_key: "checkout-0123456789",
       ...checkoutPayload,
     });
   });

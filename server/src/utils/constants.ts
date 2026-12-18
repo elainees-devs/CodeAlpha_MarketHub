@@ -118,6 +118,8 @@ export type OrderStatus = (typeof ORDER_STATUS)[number];
 export const PAYMENT_STATUS = [
   "PENDING",
   "PROCESSING",
+  "UNKNOWN",
+  "SUCCESS",
   "COMPLETED",
   "FAILED",
   "REFUNDED",
