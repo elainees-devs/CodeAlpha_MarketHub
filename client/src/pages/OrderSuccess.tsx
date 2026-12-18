@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { useParams, Link, useNavigate } from "react-router-dom";
+import { useParams, Link, useLocation, useNavigate } from "react-router-dom";
 import { LogOut } from "lucide-react";
 import { orderApi, type Order } from "../services/orderService";
 import HomeButton from "../components/shared/HomeButton";
@@ -45,10 +45,12 @@ const normalizeOrderItems = (items: unknown): RawOrderItem[] => {
 const OrderSuccess: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const dispatch = useAppDispatch();
+  const passedOrder = (location.state as { order?: Order } | null)?.order ?? null;
 
-  const [order, setOrder] = useState<Order | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [order, setOrder] = useState<Order | null>(passedOrder);
+  const [loading, setLoading] = useState<boolean>(!passedOrder);
   const [error, setError] = useState<string | null>(null);
 
   // ==============================
@@ -64,7 +66,7 @@ const OrderSuccess: React.FC = () => {
   // FETCH ORDER
   // ==============================
   useEffect(() => {
-    if (!id) return;
+    if (!id || passedOrder) return;
 
     const fetchOrder = async () => {
       try {
@@ -77,9 +79,6 @@ const OrderSuccess: React.FC = () => {
         }
 
         const data = await orderApi.getOrderById(orderId);
-
-        console.log("ORDER API RESPONSE:", data);
-
         setOrder(data);
       } catch {
         setError("Failed to load order details");
@@ -120,7 +119,29 @@ const OrderSuccess: React.FC = () => {
 
         <p className="mt-2">Order ID: #{order.id}</p>
         <p>Status: {order.status}</p>
-        <p>Total: KES {order.total.toLocaleString()}</p>
+
+        <div className="mt-4 mx-auto max-w-sm space-y-2 text-left">
+          <div className="flex justify-between">
+            <span>Subtotal</span>
+            <span>KES {order.subtotal.toLocaleString()}</span>
+          </div>
+          <div className="flex justify-between">
+            <span>Discount</span>
+            <span>- KES {order.discount.toLocaleString()}</span>
+          </div>
+          <div className="flex justify-between">
+            <span>Tax</span>
+            <span>KES {order.tax.toLocaleString()}</span>
+          </div>
+          <div className="flex justify-between">
+            <span>Shipping</span>
+            <span>KES {order.shipping.toLocaleString()}</span>
+          </div>
+          <div className="flex justify-between font-bold text-lg">
+            <span>Total</span>
+            <span>KES {order.total.toLocaleString()}</span>
+          </div>
+        </div>
 
         <h2 className="mt-4 font-semibold">Items</h2>
 

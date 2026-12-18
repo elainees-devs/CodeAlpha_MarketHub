@@ -98,6 +98,15 @@ router.post(
   (req, res, next) => orderController.createBaseOrder(req, res, next)
 );
 
+// CHECKOUT QUOTE
+router.post(
+  "/checkout/quote",
+  authenticateMiddleware,
+  requirePermission(["CREATE_ORDER"]),
+  validate(CreateOrderSchema),
+  (req, res, next) => orderController.quoteCheckout(req, res, next)
+);
+
 // CHECKOUT
 router.post(
   "/checkout",

@@ -17,6 +17,7 @@ const ProtectedRoute = ({ children, permissions = [], mode = "any" }: ProtectedR
   const user = useAppSelector((state) => state.auth.user);
   const available = useAppSelector((state) => state.permissions.permissions);
   const permissionLoading = useAppSelector((state) => state.permissions.loading);
+  const loadedUserId = useAppSelector((state) => state.permissions.loadedUserId);
   const token = localStorage.getItem("access_token");
 
   const permissionKey = permissions.join("|");
@@ -40,7 +41,7 @@ const ProtectedRoute = ({ children, permissions = [], mode = "any" }: ProtectedR
     );
   }
 
-  if (permissionLoading && permissions.length > 0) return null;
+  if (permissionLoading || loadedUserId !== Number(user.id)) return null;
 
   if (permissions.length > 0) {
     const allowed = mode === "all"

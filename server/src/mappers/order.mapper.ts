@@ -17,6 +17,10 @@ export type OrderEntity = {
   id: number;
   user_id: number;
 
+  subtotal: Decimal;
+  discount: Decimal;
+  tax: Decimal;
+  shipping: Decimal;
   total: Decimal;
   status: OrderStatus;
 
@@ -56,6 +60,10 @@ export const mapOrder = (o: OrderEntity): IOrder => {
     id: o.id,
     user_id: o.user_id,
 
+    subtotal: Number(o.subtotal),
+    discount: Number(o.discount),
+    tax: Number(o.tax),
+    shipping: Number(o.shipping),
     total: Number(o.total),
     status: o.status,
 

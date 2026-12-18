@@ -1,6 +1,7 @@
 import { prisma, ApiError } from "../utils";
-import { order_status } from "@prisma/client";
+import { order_status, shipment_status } from "@prisma/client";
 import { Decimal } from "@prisma/client/runtime/library";
+import { randomUUID } from "crypto";
 
 import {
   OrderResponse,
@@ -10,8 +11,28 @@ import {
 
 import { mapOrder, OrderEntity } from "../mappers/order.mapper";
 import { auditLogService } from "./auditLog.service";
+import {
+  calculateCheckoutPricing,
+  CheckoutPricing,
+} from "../utils/checkoutPricing";
 
 class OrderService {
+  private serializePricing(pricing: CheckoutPricing) {
+    return {
+      subtotal: Number(pricing.subtotal),
+      discount: Number(pricing.discount),
+      tax: Number(pricing.tax),
+      shipping: Number(pricing.shipping),
+      total: Number(pricing.total),
+      items: pricing.items.map((item) => ({
+        ...item,
+        unit_price: Number(item.unit_price),
+        subtotal: Number(item.subtotal),
+        discount: Number(item.discount),
+        total: Number(item.total),
+      })),
+    };
+  }
   // =====================================================
   // GET ORDER BY ID
   // =====================================================
@@ -257,127 +278,117 @@ class OrderService {
   }
 
   // =====================================================
-  // PLACE ORDER (CHECKOUT)
+  // QUOTE CHECKOUT
   // =====================================================
- async placeOrder(data: CreateOrderInput): Promise<OrderResponse> {
-  return prisma.$transaction(async (tx) => {
-
-    const cartItems = data.cartItems;
-
-    // ==============================
-    // VALIDATION
-    // ==============================
-    if (!cartItems || cartItems.length === 0) {
-      throw new ApiError(400, "Cart is empty");
-    }
-
-    // ==============================
-    // FETCH PRODUCTS
-    // ==============================
-    const productIds = cartItems.map((i) => i.product_id);
-
-    const products = await tx.products.findMany({
+  async quoteCheckout(data: CreateOrderInput) {
+    const productIds = data.cartItems.map((item) => item.product_id);
+    const products = await prisma.products.findMany({
       where: { id: { in: productIds } },
+      include: { discounts: true },
     });
+    const productMap = new Map(products.map((product) => [product.id, product]));
 
-    const productMap = new Map(products.map((p) => [p.id, p]));
-
-    let total = new Decimal(0);
-
-    const orderItems: {
-      product_id: number;
-      quantity: number;
-      price: Decimal;
-    }[] = [];
-
-    // ==============================
-    // PROCESS CART ITEMS
-    // ==============================
-    for (const item of cartItems) {
+    for (const item of data.cartItems) {
       const product = productMap.get(item.product_id);
-
       if (!product) {
         throw new ApiError(404, `Product ${item.product_id} not found`);
       }
-
       if (product.stock < item.quantity) {
-        throw new ApiError(
-          400,
-          `Insufficient stock for ${product.name}`
-        );
+        throw new ApiError(400, `Insufficient stock for ${product.name}`);
+      }
+    }
+
+    return this.serializePricing(
+      calculateCheckoutPricing(data.cartItems, products),
+    );
+  }
+
+  // =====================================================
+  // PLACE ORDER (CHECKOUT)
+  // =====================================================
+  async placeOrder(data: CreateOrderInput): Promise<OrderResponse> {
+    return prisma.$transaction(async (tx) => {
+      const productIds = data.cartItems.map((item) => item.product_id);
+      const products = await tx.products.findMany({
+        where: { id: { in: productIds } },
+        include: { discounts: true },
+      });
+      const productMap = new Map(products.map((product) => [product.id, product]));
+
+      for (const item of data.cartItems) {
+        const product = productMap.get(item.product_id);
+        if (!product) {
+          throw new ApiError(404, `Product ${item.product_id} not found`);
+        }
+        if (product.stock < item.quantity) {
+          throw new ApiError(400, `Insufficient stock for ${product.name}`);
+        }
       }
 
-      const price = new Decimal(product.price);
-      total = total.add(price.mul(item.quantity));
+      const pricing = calculateCheckoutPricing(data.cartItems, products);
+      const orderItems = data.cartItems.map((item) => ({
+        product_id: item.product_id,
+        quantity: item.quantity,
+        price: productMap.get(item.product_id)!.price,
+      }));
 
-      // decrement stock
-      await tx.products.update({
-        where: { id: product.id },
+      for (const item of data.cartItems) {
+        await tx.products.update({
+          where: { id: item.product_id },
+          data: { stock: { decrement: item.quantity } },
+        });
+      }
+
+      const order = await tx.orders.create({
         data: {
-          stock: {
-            decrement: item.quantity,
-          },
+          user_id: data.user_id ?? null,
+          subtotal: pricing.subtotal,
+          discount: pricing.discount,
+          tax: pricing.tax,
+          shipping: pricing.shipping,
+          total: pricing.total,
+          status: order_status.PENDING,
+          shipping_address: data.shipping_address ?? null,
+          phone: data.phone ?? null,
+          customer_name: data.customer_name ?? null,
+          customer_email: data.customer_email ?? null,
         },
       });
 
-      orderItems.push({
-        product_id: item.product_id,
-        quantity: item.quantity,
-        price: product.price,
-      });
-    }
-
-    // ==============================
-    // CREATE ORDER
-    // ==============================
-    const order = await tx.orders.create({
-      data: {
-        user_id: data.user_id ?? null,
-        total,
-        status: order_status.PENDING,
-        shipping_address: data.shipping_address ?? null,
-        phone: data.phone ?? null,
-        customer_name: data.customer_name ?? null,
-        customer_email: data.customer_email ?? null,
-      },
-    });
-
-    // ==============================
-    // CREATE ORDER ITEMS
-    // ==============================
-    await tx.order_items.createMany({
-      data: orderItems.map((i) => ({
-        ...i,
-        order_id: order.id,
-      })),
-    });
-
-    // ==============================
-    // OPTIONAL: CLEAN DB CART (safe fallback)
-    // ==============================
-    if (data.user_id) {
-      const cart = await tx.carts.findFirst({
-        where: { user_id: data.user_id },
+      await tx.order_items.createMany({
+        data: orderItems.map((item) => ({ ...item, order_id: order.id })),
       });
 
-      if (cart) {
-        await tx.cart_items.deleteMany({
-          where: { cart_id: cart.id },
+      if (data.shipping_address && data.city && data.phone) {
+        await tx.shipments.create({
+          data: {
+            order_id: order.id,
+            address: data.shipping_address,
+            city: data.city,
+            phone: data.phone,
+            status: shipment_status.PENDING,
+            tracking_number: `MKT-${randomUUID().slice(0, 8).toUpperCase()}`,
+          },
         });
       }
-    }
 
-    // ==============================
-    // FINAL ORDER FETCH
-    // ==============================
-    const finalOrder = await tx.orders.findUnique({
-      where: { id: order.id },
-      include: { order_items: true },
-    })
+      if (data.user_id) {
+        const cart = await tx.carts.findFirst({
+          where: { user_id: data.user_id },
+        });
+        if (cart) {
+          await tx.cart_items.deleteMany({ where: { cart_id: cart.id } });
+        }
+      }
 
-    return mapOrder(finalOrder as OrderEntity);
-  });
-}
+      const finalOrder = await tx.orders.findUnique({
+        where: { id: order.id },
+        include: { order_items: true },
+      });
+
+      return mapOrder(finalOrder as OrderEntity);
+    });
+  }
 }
 
 export const orderService = new OrderService();

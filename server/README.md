@@ -197,9 +197,18 @@ This will insert your test users and allow you to authenticate and test the API 
 - `GET    /api/orders/:id` — Get order by ID (auth)
 - `GET    /api/orders/user/:user_id` — Get user orders (auth)
 - `POST   /api/orders/` — Create order (auth)
+- `POST   /api/orders/checkout/quote` — Calculate current checkout pricing (auth)
 - `POST   /api/orders/checkout` — Checkout (auth)
 - `PATCH  /api/orders/:id` — Update order (admin/staff)
 - `PATCH  /api/orders/:id/cancel` — Cancel order (auth)
+
+Checkout pricing uses current PostgreSQL product prices and active product discounts. Pricing is recalculated server-side for both the quote and the persisted order.
+
+- `CHECKOUT_SHIPPING_FEE`: flat shipping charge in KES. It defaults to `0`.
+- `CHECKOUT_FREE_SHIPPING_THRESHOLD`: merchandise subtotal at or above which shipping is free. It defaults to `0` (disabled).
+- `CHECKOUT_TAX_RATE`: percentage tax rate applied to the discounted merchandise subtotal. It defaults to `0`.
+
+The previous client-only `KES 5` value was a placeholder and is not a real shipping charge. It is not applied. The quote and final order both use the server environment rules, and the final order stores the complete pricing breakdown in `subtotal`, `discount`, `tax`, `shipping`, and `total`.
 
 ### Discounts
 

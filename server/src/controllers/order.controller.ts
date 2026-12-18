@@ -208,6 +208,31 @@ class OrderController {
   }
 
   // =====================================================
+  // QUOTE CHECKOUT
+  // =====================================================
+  async quoteCheckout(req: Request, res: Response, next: NextFunction) {
+    try {
+      const userId = (req as any).user?.id;
+      if (!userId) {
+        return next(new ApiError(401, "Unauthorized"));
+      }
+
+      const pricing = await orderService.quoteCheckout({
+        ...req.body,
+        user_id: userId,
+      });
+
+      return res.status(200).json({
+        success: true,
+        message: "Checkout pricing calculated successfully",
+        data: pricing,
+      });
+    } catch (error: any) {
+      return next(new ApiError(error.statusCode || 400, error.message));
+    }
+  }
+
+  // =====================================================
   // PLACE ORDER (CHECKOUT)
   // =====================================================
   async placeOrder(req: Request, res: Response, next: NextFunction) {
@@ -223,11 +248,22 @@ class OrderController {
         phone,
         customer_name,
         customer_email,
+        city,
         cartItems,
       } = req.body;
 
       if (!cartItems || cartItems.length === 0) {
         return next(new ApiError(400, "Cart is empty"));
+      }
+
+      if (
+        !shipping_address?.trim() ||
+        !phone?.trim() ||
+        !customer_name?.trim() ||
+        !customer_email?.trim() ||
+        !city?.trim()
+      ) {
+        return next(new ApiError(400, "Complete all shipping details before placing the order"));
       }
 
       const order = await orderService.placeOrder({
@@ -236,6 +272,7 @@ class OrderController {
         phone,
         customer_name,
         customer_email,
+        city,
         cartItems,
       });
 

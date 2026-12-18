@@ -25,6 +25,10 @@ export type OrderItem = {
 export type Order = {
   id: number;
   user_id?: number | null;
+  subtotal: number;
+  discount: number;
+  tax: number;
+  shipping: number;
   total: number;
 
   status:
@@ -45,11 +49,29 @@ export type CreateOrderPayload = {
   phone: string;
   customer_name: string;
   customer_email: string;
+  city: string;
 
   cartItems: {
     product_id: number;
     quantity: number;
-    price?: number;
+  }[];
+};
+
+export type CheckoutQuotePayload = Pick<CreateOrderPayload, "cartItems">;
+
+export type CheckoutPricing = {
+  subtotal: number;
+  discount: number;
+  tax: number;
+  shipping: number;
+  total: number;
+  items: {
+    product_id: number;
+    quantity: number;
+    unit_price: number;
+    subtotal: number;
+    discount: number;
+    total: number;
   }[];
 };
 
@@ -81,11 +103,21 @@ class OrderApi {
     return res.data;
   }
 
+  // CALCULATE CHECKOUT PRICING
+  async quoteCheckout(data: CheckoutQuotePayload): Promise<CheckoutPricing> {
+    const res = await apiClient.post("/orders/checkout/quote", data);
+    return res.data.data;
+  }
+
   // PLACE ORDER (CHECKOUT)
-  async placeOrder(data: CreateOrderPayload) {
-  const res = await apiClient.post("/orders/checkout", data);
-  return res.data;
-}
+  async placeOrder(data: CreateOrderPayload): Promise<{
+    success: boolean;
+    message: string;
+    data: Order;
+  }> {
+    const res = await apiClient.post("/orders/checkout", data);
+    return res.data;
+  }
 
   // UPDATE ORDER (ADMIN / STAFF)
   async updateOrder(id: number, data: UpdateOrderPayload) {

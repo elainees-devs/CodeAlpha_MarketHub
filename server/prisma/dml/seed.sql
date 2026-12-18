@@ -37,12 +37,24 @@ INSERT INTO user_roles (user_id, role_id) VALUES
 
 INSERT INTO permissions (name, description) VALUES
 ('CREATE_PRODUCT', 'Can create products'),
-('VIEW_PRODUCT', 'Can view products');
+('VIEW_PRODUCT', 'Can view products'),
+('CREATE_ORDER', 'Can create checkout orders'),
+('READ_ORDER', 'Can read orders'),
+('CANCEL_ORDER', 'Can cancel orders'),
+('VIEW_CART', 'Can view cart'),
+('UPDATE_CART', 'Can update cart'),
+('TRACK_SHIPMENT', 'Can track shipments');
 
 INSERT INTO role_permissions (role_id, permission_id) VALUES
 (1, 1),
 (1, 2),
-(2, 2);
+(2, 2),
+(2, 3),
+(2, 4),
+(2, 5),
+(2, 6),
+(2, 7),
+(2, 8);
 
 INSERT INTO vendors (user_id, business_name, description) VALUES
 (1, 'Alice Tech Store', 'Multi-category ecommerce vendor');

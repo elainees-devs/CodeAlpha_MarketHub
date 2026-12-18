@@ -105,6 +105,10 @@ export interface ICartItem {
 export interface IOrder {
   id: number;
   user_id: number;
+  subtotal: number;
+  discount: number;
+  tax: number;
+  shipping: number;
   total: number;
   status: OrderStatus;
   shipping_address: string;

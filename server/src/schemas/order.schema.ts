@@ -17,6 +17,10 @@ export const OrderSchema = z.object({
   id: z.number(),
 
   user_id: z.number().nullable().optional(),
+  subtotal: z.number(),
+  discount: z.number(),
+  tax: z.number(),
+  shipping: z.number(),
   total: z.number(),
   status: z.enum(ORDER_STATUS).optional(),
 
@@ -39,17 +43,17 @@ export const OrderSchema = z.object({
 
 export const CreateOrderSchema = z.object({
   user_id: z.number().optional(),
-  shipping_address: z.string().optional(),
-  phone: z.string().optional(),
-  customer_name: z.string().optional(),
-  customer_email: z.string().optional(),
+  shipping_address: z.string().trim().min(1).optional(),
+  phone: z.string().trim().min(1).optional(),
+  customer_name: z.string().trim().min(1).optional(),
+  customer_email: z.string().trim().email().optional(),
+  city: z.string().trim().min(1).optional(),
 
   cartItems: z
     .array(
       z.object({
-        product_id: z.number(),
-        quantity: z.number().min(1),
-        price: z.number(),
+        product_id: z.number().int().positive(),
+        quantity: z.number().int().positive(),
       })
     )
     .min(1, "Cart cannot be empty"),
@@ -79,6 +83,10 @@ export const DeleteOrderSchema = z.object({
 export const OrderResponseSchema = z.object({
   id: z.number(),
   user_id: z.number().nullable().optional(),
+  subtotal: z.number(),
+  discount: z.number(),
+  tax: z.number(),
+  shipping: z.number(),
   total: z.number(),
   status: z.enum(ORDER_STATUS),
 
