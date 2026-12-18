@@ -117,6 +117,46 @@ describe("OrderService checkout pricing", () => {
     });
   });
 
+  it("does not create a COD payment for guest checkout without a user id", async () => {
+    const transaction = {
+      products: {
+        findMany: jest.fn().mockResolvedValue([{
+          id: 12,
+          name: "COD Product",
+          stock: 10,
+          price: new Decimal("1250.00"),
+          discounts: [],
+        }]),
+        update: jest.fn().mockResolvedValue({}),
+      },
+      orders: {
+        create: jest.fn().mockResolvedValue({ id: 41 }),
+        update: jest.fn().mockResolvedValue({ id: 41, status: "CONFIRMED" }),
+        findUnique: jest.fn().mockResolvedValue({ id: 41, order_items: [] }),
+      },
+      order_items: { createMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      shipments: { create: jest.fn().mockResolvedValue({ id: 8 }) },
+      payments: { create: jest.fn().mockResolvedValue({ id: 9, status: "PENDING" }) },
+      carts: { findFirst: jest.fn().mockResolvedValue(null) },
+      cart_items: { deleteMany: jest.fn() },
+    };
+
+    (prisma.$transaction as jest.Mock).mockImplementation((callback) => callback(transaction));
+
+    await orderService.placeOrder({
+      payment_method: "COD",
+      shipping_address: "123 Market Street",
+      phone: "254700000000",
+      customer_name: "Guest Customer",
+      customer_email: "guest@example.com",
+      city: "Nairobi",
+      cartItems: [{ product_id: 12, quantity: 1 }],
+    });
+
+    expect(transaction.payments.create).not.toHaveBeenCalled();
+    expect(transaction.orders.update).not.toHaveBeenCalled();
+  });
+
   it("derives item prices, discounts, and order total from PostgreSQL products", async () => {
     const databasePrice = new Decimal("1250.00");
     const transaction = {

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { clearCart } from "../features/cart/cartSlice";
@@ -14,22 +14,144 @@ import { paymentApi, type PaymentMethod } from "../services/paymentService";
 type Step = "review" | "details" | "confirm" | "payment";
 type PaymentState = "IDLE" | "PAYMENT_PENDING" | "PAYMENT_PROCESSING" | "PAYMENT_SUCCESS" | "PAYMENT_FAILED";
 
+const CHECKOUT_PAYMENT_SESSION_KEY = "checkout-payment-session-v1";
+const POLL_INTERVAL_MS = 5000;
+const MAX_AUTO_POLL_ATTEMPTS = 12;
+
+type PersistedPaymentSession = {
+  orderId: number;
+  paymentMethod: PaymentMethod;
+  paymentPhone: string;
+  checkoutKey: string;
+  paymentKey?: string;
+  pollAttempts: number;
+  updatedAt: number;
+};
+
+const createIdempotencyKey = (prefix: "checkout" | "payment", orderId?: number): string => {
+  const randomPart = Math.random().toString(36).slice(2, 14);
+  const timePart = Date.now().toString(36);
+  return `${prefix}-${orderId ?? "new"}-${timePart}-${randomPart}`;
+};
+
+const readPersistedSession = (): PersistedPaymentSession | null => {
+  try {
+    const raw = window.localStorage.getItem(CHECKOUT_PAYMENT_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PersistedPaymentSession;
+    if (!parsed || typeof parsed.orderId !== "number") return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+};
+
+const writePersistedSession = (session: PersistedPaymentSession) => {
+  window.localStorage.setItem(
+    CHECKOUT_PAYMENT_SESSION_KEY,
+    JSON.stringify({ ...session, updatedAt: Date.now() }),
+  );
+};
+
+const clearPersistedSession = () => {
+  window.localStorage.removeItem(CHECKOUT_PAYMENT_SESSION_KEY);
+};
+
 const Checkout: React.FC = () => {
   const navigate = useNavigate();
   const dispatch = useDispatch();
   const cart = useSelector((state: RootState) => state.cart.items);
 
+  const [initialPersistedSession] = useState(readPersistedSession);
   const [loading, setLoading] = useState(false);
   const [pricingLoading, setPricingLoading] = useState(false);
   const [pricingError, setPricingError] = useState<string | null>(null);
   const [pricing, setPricing] = useState<CheckoutPricing | null>(null);
-  const [step, setStep] = useState<Step>("review");
-  const [paymentState, setPaymentState] = useState<PaymentState>("IDLE");
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("COD");
-  const [createdOrderId, setCreatedOrderId] = useState<number | null>(null);
+  const [step, setStep] = useState<Step>(initialPersistedSession ? "payment" : "review");
+  const [paymentState, setPaymentState] = useState<PaymentState>(initialPersistedSession ? "PAYMENT_PENDING" : "IDLE");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(initialPersistedSession?.paymentMethod ?? "COD");
+  const [createdOrderId, setCreatedOrderId] = useState<number | null>(initialPersistedSession?.orderId ?? null);
   const [paymentError, setPaymentError] = useState<string | null>(null);
+  const [paymentPhone, setPaymentPhone] = useState(initialPersistedSession?.paymentPhone ?? "");
+  const [autoPollCount, setAutoPollCount] = useState(() => Math.min(initialPersistedSession?.pollAttempts ?? 0, MAX_AUTO_POLL_ATTEMPTS));
+  const [isCheckingStatus, setIsCheckingStatus] = useState(false);
 
   const [shipmentData, setShipmentData] = useState<ShipmentFormData | null>(null);
+
+  const placeOrderInFlightRef = useRef(false);
+  const paymentInFlightRef = useRef(false);
+  const statusCheckInFlightRef = useRef(false);
+  const checkoutIdempotencyKeyRef = useRef(initialPersistedSession?.checkoutKey ?? createIdempotencyKey("checkout"));
+  const paymentIdempotencyKeyRef = useRef<string | null>(initialPersistedSession?.paymentKey ?? null);
+
+  const canAutoPoll = useMemo(() => {
+    return autoPollCount < MAX_AUTO_POLL_ATTEMPTS && paymentState !== "PAYMENT_SUCCESS";
+  }, [autoPollCount, paymentState]);
+
+  const persistSession = useCallback((overrides?: Partial<PersistedPaymentSession>) => {
+    if (!createdOrderId) return;
+    writePersistedSession({
+      orderId: createdOrderId,
+      paymentMethod,
+      paymentPhone,
+      checkoutKey: checkoutIdempotencyKeyRef.current,
+      paymentKey: paymentIdempotencyKeyRef.current ?? undefined,
+      pollAttempts: autoPollCount,
+      updatedAt: Date.now(),
+      ...overrides,
+    });
+  }, [autoPollCount, createdOrderId, paymentMethod, paymentPhone]);
+
+  const checkPaymentStatus = useCallback(async (countAsAutoPoll: boolean) => {
+    if (!createdOrderId || statusCheckInFlightRef.current) return;
+
+    try {
+      statusCheckInFlightRef.current = true;
+      setIsCheckingStatus(true);
+      const payment = await paymentApi.getPaymentStatusForOrder(createdOrderId);
+      if (!payment) {
+        if (countAsAutoPoll) {
+          setAutoPollCount((current) => {
+            const next = current + 1;
+            persistSession({ pollAttempts: next });
+            return next;
+          });
+        }
+        return;
+      }
+
+      if (payment.status === "SUCCESS" || payment.status === "COMPLETED") {
+        setPaymentState("PAYMENT_SUCCESS");
+        clearPersistedSession();
+        dispatch(clearCart());
+        navigate(`/order-success/${createdOrderId}`, {
+          state: { paymentMethod, paymentStatus: payment.status, payment },
+        });
+        return;
+      }
+
+      if (payment.status === "FAILED" || payment.status === "CANCELLED") {
+        setPaymentState("PAYMENT_FAILED");
+        setPaymentError("The payment was not completed. You can retry without placing a duplicate order.");
+        paymentIdempotencyKeyRef.current = null;
+      } else {
+        setPaymentState("PAYMENT_PENDING");
+      }
+
+      if (countAsAutoPoll) {
+        setAutoPollCount((current) => {
+          const next = current + 1;
+          persistSession({ pollAttempts: next });
+          return next;
+        });
+      }
+    } catch {
+      // Keep the current UI state while provider status is unavailable.
+    } finally {
+      statusCheckInFlightRef.current = false;
+      setIsCheckingStatus(false);
+    }
+  }, [createdOrderId, dispatch, navigate, paymentMethod, persistSession]);
 
   useEffect(() => {
     let cancelled = false;
@@ -67,54 +189,43 @@ const Checkout: React.FC = () => {
   }, [cart]);
 
   useEffect(() => {
-    if (!createdOrderId || step !== "payment") return;
+    if (!createdOrderId || step !== "payment" || !canAutoPoll) return;
 
-    let cancelled = false;
-    const pollPayment = async () => {
-      try {
-        const payment = await paymentApi.getPaymentStatusForOrder(createdOrderId);
-        if (cancelled || !payment) return;
-
-        if (payment.status === "SUCCESS" || payment.status === "COMPLETED") {
-          setPaymentState("PAYMENT_SUCCESS");
-          dispatch(clearCart());
-          navigate(`/order-success/${createdOrderId}`, {
-            state: { paymentMethod, paymentStatus: payment.status, payment },
-          });
-        } else if (payment.status === "FAILED" || payment.status === "CANCELLED") {
-          setPaymentState("PAYMENT_FAILED");
-          setPaymentError("The payment was not completed. You can retry without placing a duplicate order.");
-        } else {
-          setPaymentState("PAYMENT_PENDING");
-        }
-      } catch {
-        // Keep the current UI state while provider status is unavailable.
-      }
-    };
-
-    void pollPayment();
-    const intervalId = window.setInterval(() => void pollPayment(), 5000);
+    const initialPollId = window.setTimeout(() => void checkPaymentStatus(true), 0);
+    const intervalId = window.setInterval(() => void checkPaymentStatus(true), POLL_INTERVAL_MS);
     return () => {
-      cancelled = true;
+      window.clearTimeout(initialPollId);
       window.clearInterval(intervalId);
     };
-  }, [createdOrderId, dispatch, navigate, paymentMethod, step]);
+  }, [canAutoPoll, checkPaymentStatus, createdOrderId, step]);
+
+  useEffect(() => {
+    if (!createdOrderId || step !== "payment") return;
+    persistSession();
+  }, [persistSession, createdOrderId, step]);
 
   // ==============================
   // PLACE ORDER
   // ==============================
   const handlePlaceOrder = async () => {
+    if (placeOrderInFlightRef.current || loading) return;
+
     try {
+      placeOrderInFlightRef.current = true;
       setLoading(true);
+      setPaymentError(null);
 
       if (!shipmentData) {
         alert("Missing shipping details");
         return;
       }
 
+      const normalizedPhone = shipmentData.phone.trim();
+      setPaymentPhone(normalizedPhone);
+
       const response = await orderApi.placeOrder({
         shipping_address: shipmentData.address,
-        phone: shipmentData.phone,
+        phone: normalizedPhone,
         customer_name: shipmentData.customer_name,
         customer_email: shipmentData.customer_email,
         city: shipmentData.city,
@@ -124,6 +235,8 @@ const Checkout: React.FC = () => {
           product_id: item.id,
           quantity: item.quantity,
         })),
+      }, {
+        idempotencyKey: checkoutIdempotencyKeyRef.current,
       });
 
       const order = response?.data;
@@ -133,39 +246,67 @@ const Checkout: React.FC = () => {
       }
 
       setCreatedOrderId(order.id);
+      checkoutIdempotencyKeyRef.current = checkoutIdempotencyKeyRef.current || createIdempotencyKey("checkout", order.id);
 
       if (paymentMethod === "COD") {
+        clearPersistedSession();
         dispatch(clearCart());
         navigate(`/order-success/${order.id}`, { state: { order, paymentMethod: "COD", paymentStatus: "PENDING" } });
         return;
       }
 
+      setAutoPollCount(0);
       setPaymentState("PAYMENT_PENDING");
       setStep("payment");
+      paymentIdempotencyKeyRef.current = createIdempotencyKey("payment", order.id);
+      writePersistedSession({
+        orderId: order.id,
+        paymentMethod,
+        paymentPhone: normalizedPhone,
+        checkoutKey: checkoutIdempotencyKeyRef.current,
+        paymentKey: paymentIdempotencyKeyRef.current,
+        pollAttempts: 0,
+        updatedAt: Date.now(),
+      });
     } catch (error) {
       console.error(error);
       alert("Checkout failed");
     } finally {
       setLoading(false);
+      placeOrderInFlightRef.current = false;
     }
   };
 
   const handlePayment = async () => {
-    if (!createdOrderId || loading) return;
+    if (!createdOrderId || loading || paymentInFlightRef.current) return;
     if (paymentMethod === "COD") return;
 
+    const normalizedPaymentPhone = paymentPhone.trim();
+    if (!normalizedPaymentPhone) {
+      setPaymentState("PAYMENT_FAILED");
+      setPaymentError("Enter the M-Pesa phone number to continue.");
+      return;
+    }
+
     try {
+      paymentInFlightRef.current = true;
       setLoading(true);
       setPaymentError(null);
       setPaymentState("PAYMENT_PROCESSING");
+      if (!paymentIdempotencyKeyRef.current || paymentState === "PAYMENT_FAILED") {
+        paymentIdempotencyKeyRef.current = createIdempotencyKey("payment", createdOrderId);
+      }
 
       const payment = await paymentApi.createPayment(createdOrderId, {
         provider: paymentMethod,
-        phone: shipmentData?.phone,
+        phone: normalizedPaymentPhone,
+      }, {
+        idempotencyKey: paymentIdempotencyKeyRef.current,
       });
 
       if (payment.status === "SUCCESS" || payment.status === "COMPLETED") {
         setPaymentState("PAYMENT_SUCCESS");
+        clearPersistedSession();
         dispatch(clearCart());
         navigate(`/order-success/${createdOrderId}`, {
           state: { paymentMethod, paymentStatus: payment.status, payment },
@@ -173,12 +314,15 @@ const Checkout: React.FC = () => {
         return;
       }
 
+      setAutoPollCount(0);
       setPaymentState("PAYMENT_PENDING");
+      persistSession({ paymentPhone: normalizedPaymentPhone, pollAttempts: 0 });
     } catch (error: unknown) {
       setPaymentState("PAYMENT_FAILED");
       setPaymentError(error instanceof Error ? error.message : "Payment initiation failed");
     } finally {
       setLoading(false);
+      paymentInFlightRef.current = false;
     }
   };
 
@@ -278,6 +422,7 @@ const Checkout: React.FC = () => {
           <ShipmentForm
             onSubmit={(data) => {
               setShipmentData(data);
+              setPaymentPhone(data.phone.trim());
               setStep("confirm");
             }}
             loading={loading}
@@ -361,20 +506,41 @@ const Checkout: React.FC = () => {
           <p>Order #{createdOrderId} was created successfully.</p>
 
           {paymentMethod === "MPESA" && (
-            <p className="text-sm text-gray-600">
-              M-Pesa phone: {shipmentData?.phone || "Not provided"}
-            </p>
+            <label className="block text-sm text-gray-700">
+              <span className="font-medium">M-Pesa phone</span>
+              <input
+                type="tel"
+                value={paymentPhone}
+                onChange={(event) => setPaymentPhone(event.target.value)}
+                placeholder="07XXXXXXXX or 2547XXXXXXXX"
+                className="mt-1 w-full border rounded-md px-3 py-2"
+              />
+            </label>
           )}
 
           {paymentError && <p className="text-red-600">{paymentError}</p>}
           {paymentState === "PAYMENT_PENDING" && (
             <p className="text-amber-700">Waiting for a payment provider response.</p>
           )}
+          {!canAutoPoll && paymentState !== "PAYMENT_SUCCESS" && (
+            <p className="text-sm text-gray-600">
+              Automatic payment checks are paused after {MAX_AUTO_POLL_ATTEMPTS} attempts. Use manual status checks below.
+            </p>
+          )}
+
+          <button
+            type="button"
+            onClick={() => void checkPaymentStatus(false)}
+            disabled={isCheckingStatus || loading}
+            className="w-full py-3 rounded-md border border-gray-300 text-gray-800 disabled:bg-gray-100"
+          >
+            {isCheckingStatus ? "Checking Status..." : "Check Payment Status"}
+          </button>
 
           <button
             type="button"
             onClick={handlePayment}
-            disabled={loading || paymentState === "PAYMENT_PROCESSING"}
+            disabled={loading || paymentState === "PAYMENT_PROCESSING" || isCheckingStatus}
             className="w-full py-3 rounded-md bg-green-600 text-white disabled:bg-gray-400"
           >
             {loading ? "Processing Payment..." : "Retry / Initiate Payment"}

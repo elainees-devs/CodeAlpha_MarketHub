@@ -111,12 +111,19 @@ class OrderApi {
   }
 
   // PLACE ORDER (CHECKOUT)
-  async placeOrder(data: CreateOrderPayload): Promise<{
+  async placeOrder(
+    data: CreateOrderPayload,
+    options?: { idempotencyKey?: string },
+  ): Promise<{
     success: boolean;
     message: string;
     data: Order;
   }> {
-    const res = await apiClient.post("/orders/checkout", data);
+    const res = await apiClient.post("/orders/checkout", data, {
+      headers: options?.idempotencyKey
+        ? { "Idempotency-Key": options.idempotencyKey }
+        : undefined,
+    });
     return res.data;
   }
 

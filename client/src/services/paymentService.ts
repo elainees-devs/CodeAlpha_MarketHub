@@ -28,9 +28,21 @@ type CreatePaymentPayload = {
   phone?: string;
 };
 
+type CreatePaymentOptions = {
+  idempotencyKey?: string;
+};
+
 class PaymentApi {
-  async createPayment(orderId: number, payload: CreatePaymentPayload): Promise<Payment> {
-    const response = await apiClient.post(`/payments/order/${orderId}`, payload);
+  async createPayment(
+    orderId: number,
+    payload: CreatePaymentPayload,
+    options?: CreatePaymentOptions,
+  ): Promise<Payment> {
+    const response = await apiClient.post(`/payments/order/${orderId}`, payload, {
+      headers: options?.idempotencyKey
+        ? { "Idempotency-Key": options.idempotencyKey }
+        : undefined,
+    });
     return response.data.data;
   }
 
