@@ -122,6 +122,7 @@ MPESA_CALLBACK_URL=https://your-domain/api/payments/callback/mpesa
 MPESA_C2B_CONFIRMATION_URL=https://your-domain/api/payments/c2b/confirmation
 MPESA_C2B_VALIDATION_URL=https://your-domain/api/payments/c2b/validation
 MPESA_C2B_RESPONSE_TYPE=Completed
+MPESA_C2B_EXTERNAL_VALIDATION_ENABLED=false
 
 # Callback verification (preferred)
 MPESA_CALLBACK_SECRET=shared_hmac_secret

@@ -864,6 +864,10 @@ class PaymentService {
   }
 
   async handleC2bValidation(callback: unknown): Promise<{ ResultCode: number; ResultDesc: string }> {
+    if (process.env.MPESA_C2B_EXTERNAL_VALIDATION_ENABLED !== "true") {
+      return this.c2bResult(1, "Rejected - external C2B validation is not enabled");
+    }
+
     const parsed = C2bCallbackSchema.safeParse(callback);
     if (!parsed.success) {
       return this.c2bResult(1, "Rejected - invalid C2B payload");
@@ -880,6 +884,10 @@ class PaymentService {
     }
 
     const billReference = parsed.data.BillRefNumber.trim().toUpperCase();
+    if (!/^MH[A-Z0-9]{14}$/.test(billReference)) {
+      return this.c2bResult(1, "Rejected - invalid bill reference format");
+    }
+
     const payment = await prisma.payments.findFirst({
       where: {
         c2b_payment_reference: billReference,
@@ -889,56 +897,14 @@ class PaymentService {
       include: { orders: true },
     });
     if (!payment) {
-      await this.recordC2bTransaction(prisma, {
-        paymentId: null,
-        orderId: null,
-        transactionId: parsed.data.TransID,
-        transactionType: "VALIDATION",
-        transactionTime: timestamp,
-        transactionAmount: parsed.data.TransAmount,
-        businessShortcode: parsed.data.BusinessShortCode,
-        billReference: parsed.data.BillRefNumber,
-        phoneNumber: parsed.data.MSISDN,
-        providerResponse: parsed.data,
-        processingStatus: "UNKNOWN_REFERENCE",
-        reconciliationReason: "C2B validation bill reference is unknown or ineligible",
-      });
       return this.c2bResult(1, "Rejected - unknown or ineligible bill reference");
     }
     if (
       parsed.data.TransAmount !== Number(payment.amount.toString()) ||
       parsed.data.TransAmount !== Number(payment.orders.total.toString())
     ) {
-      await this.recordC2bTransaction(prisma, {
-        paymentId: payment.id,
-        orderId: payment.order_id,
-        transactionId: parsed.data.TransID,
-        transactionType: "VALIDATION",
-        transactionTime: timestamp,
-        transactionAmount: parsed.data.TransAmount,
-        businessShortcode: parsed.data.BusinessShortCode,
-        billReference: parsed.data.BillRefNumber,
-        phoneNumber: parsed.data.MSISDN,
-        providerResponse: parsed.data,
-        processingStatus: "AMOUNT_MISMATCH",
-        reconciliationReason: "C2B validation amount does not match the order total",
-      });
       return this.c2bResult(1, "Rejected - amount mismatch");
     }
-
-    await this.recordC2bTransaction(prisma, {
-      paymentId: payment.id,
-      orderId: payment.order_id,
-      transactionId: parsed.data.TransID,
-      transactionType: "VALIDATION",
-      transactionTime: timestamp,
-      transactionAmount: parsed.data.TransAmount,
-      businessShortcode: parsed.data.BusinessShortCode,
-      billReference: parsed.data.BillRefNumber,
-      phoneNumber: parsed.data.MSISDN,
-      providerResponse: parsed.data,
-      processingStatus: "VALIDATED",
-    });
 
     return this.c2bResult(0, "Accepted");
   }

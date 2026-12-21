@@ -68,6 +68,7 @@ describe("C2B callback endpoints", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     process.env.MPESA_SHORTCODE = "174379";
+    process.env.MPESA_C2B_EXTERNAL_VALIDATION_ENABLED = "true";
     mockPrisma.$queryRaw.mockResolvedValue([]);
   });
 
@@ -86,6 +87,57 @@ describe("C2B callback endpoints", () => {
       ResultCode: 0,
       ResultDesc: "Accepted",
     });
+    expect(mockPrisma.c2bTransactions.upsert).not.toHaveBeenCalled();
+    expect(mockPrisma.payments.update).not.toHaveBeenCalled();
+    expect(mockPrisma.orders.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects validation when external C2B validation is disabled", async () => {
+    process.env.MPESA_C2B_EXTERNAL_VALIDATION_ENABLED = "false";
+
+    await expect(paymentService.handleC2bValidation(validPayload)).resolves.toEqual({
+      ResultCode: 1,
+      ResultDesc: "Rejected - external C2B validation is not enabled",
+    });
+    expect(mockPrisma.c2bTransactions.upsert).not.toHaveBeenCalled();
+    expect(mockPrisma.payments.update).not.toHaveBeenCalled();
+    expect(mockPrisma.orders.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed C2B validation payloads without writes", async () => {
+    await expect(paymentService.handleC2bValidation({ TransID: "missing-fields" })).resolves.toEqual({
+      ResultCode: 1,
+      ResultDesc: "Rejected - invalid C2B payload",
+    });
+    expect(mockPrisma.c2bTransactions.upsert).not.toHaveBeenCalled();
+    expect(mockPrisma.payments.update).not.toHaveBeenCalled();
+    expect(mockPrisma.orders.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects validation callbacks with an invalid timestamp without writes", async () => {
+    await expect(paymentService.handleC2bValidation({
+      ...validPayload,
+      TransTime: "20260230000000",
+    })).resolves.toEqual({
+      ResultCode: 1,
+      ResultDesc: "Rejected - invalid transaction timestamp",
+    });
+    expect(mockPrisma.c2bTransactions.upsert).not.toHaveBeenCalled();
+    expect(mockPrisma.payments.update).not.toHaveBeenCalled();
+    expect(mockPrisma.orders.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects validation callbacks with an invalid BillRef format without writes", async () => {
+    await expect(paymentService.handleC2bValidation({
+      ...validPayload,
+      BillRefNumber: "ORDER-41",
+    })).resolves.toEqual({
+      ResultCode: 1,
+      ResultDesc: "Rejected - invalid bill reference format",
+    });
+    expect(mockPrisma.c2bTransactions.upsert).not.toHaveBeenCalled();
+    expect(mockPrisma.payments.update).not.toHaveBeenCalled();
+    expect(mockPrisma.orders.update).not.toHaveBeenCalled();
   });
 
   it("rejects validation callbacks with an invalid shortcode", async () => {
@@ -96,6 +148,44 @@ describe("C2B callback endpoints", () => {
       ResultCode: 1,
       ResultDesc: "Rejected - invalid merchant shortcode",
     });
+    expect(mockPrisma.c2bTransactions.upsert).not.toHaveBeenCalled();
+    expect(mockPrisma.payments.update).not.toHaveBeenCalled();
+    expect(mockPrisma.orders.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects validation for an unknown account reference without writes", async () => {
+    mockPrisma.payments.findFirst.mockResolvedValue(null);
+
+    await expect(paymentService.handleC2bValidation(validPayload)).resolves.toEqual({
+      ResultCode: 1,
+      ResultDesc: "Rejected - unknown or ineligible bill reference",
+    });
+    expect(mockPrisma.c2bTransactions.upsert).not.toHaveBeenCalled();
+    expect(mockPrisma.payments.update).not.toHaveBeenCalled();
+    expect(mockPrisma.orders.update).not.toHaveBeenCalled();
+  });
+
+  it("rejects validation for an amount mismatch without writes", async () => {
+    mockPrisma.payments.findFirst.mockResolvedValue({
+      id: 12,
+      order_id: 41,
+      provider: "MPESA_C2B",
+      status: "PROCESSING",
+      c2b_payment_reference: "MH000041A1B2C3D4",
+      amount: { toString: () => "1250.00" },
+      orders: { id: 41, total: { toString: () => "1250.00" } },
+    });
+
+    await expect(paymentService.handleC2bValidation({
+      ...validPayload,
+      TransAmount: 500,
+    })).resolves.toEqual({
+      ResultCode: 1,
+      ResultDesc: "Rejected - amount mismatch",
+    });
+    expect(mockPrisma.c2bTransactions.upsert).not.toHaveBeenCalled();
+    expect(mockPrisma.payments.update).not.toHaveBeenCalled();
+    expect(mockPrisma.orders.update).not.toHaveBeenCalled();
   });
 
   it("atomically confirms an exact C2B payment", async () => {
