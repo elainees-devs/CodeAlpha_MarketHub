@@ -301,17 +301,17 @@ model orders {
   user_id                  Int?
   checkout_idempotency_key String?
   subtotal                 Decimal      @default(0) @db.Decimal(10, 2)
-  discount         Decimal      @default(0) @db.Decimal(10, 2)
-  tax              Decimal      @default(0) @db.Decimal(10, 2)
-  shipping         Decimal      @default(0) @db.Decimal(10, 2)
-  total            Decimal      @db.Decimal(10, 2)
-  status           order_status @default(PENDING)
-  shipping_address String?
-  phone            String?
-  customer_name    String?
-  customer_email   String?
-  created_at       DateTime     @default(now())
-  deleted_at       DateTime?
+  discount                 Decimal      @default(0) @db.Decimal(10, 2)
+  tax                      Decimal      @default(0) @db.Decimal(10, 2)
+  shipping                 Decimal      @default(0) @db.Decimal(10, 2)
+  total                    Decimal      @db.Decimal(10, 2)
+  status                   order_status @default(PENDING)
+  shipping_address         String?
+  phone                    String?
+  customer_name            String?
+  customer_email           String?
+  created_at               DateTime     @default(now())
+  deleted_at               DateTime?
 
   users users? @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
@@ -319,9 +319,9 @@ model orders {
   payments    payments[]
   shipments   shipments[]
 
+  @@unique([user_id, checkout_idempotency_key])
   @@index([user_id])
   @@index([status])
-  @@unique([user_id, checkout_idempotency_key])
 }
 
 model order_items {
@@ -341,26 +341,32 @@ model order_items {
 }
 
 model payments {
-  id                  Int              @id @default(autoincrement())
-  order_id            Int
-  customer_id         Int?
-  provider            payment_provider
-  amount              Decimal          @db.Decimal(10, 2)
-  currency            String           @default("KES")
-  status              payment_status   @default(PENDING)
-  idempotency_key     String?
-  transaction_ref     String           @unique
-  merchant_request_id String?
-  checkout_request_id String?
-  provider_reference  String?          @unique
-  failure_reason      String?
-  attempt_count       Int              @default(1)
-  created_at          DateTime         @default(now())
-  updated_at          DateTime         @updatedAt
-  paid_at             DateTime?
+  id                           Int              @id @default(autoincrement())
+  order_id                     Int
+  customer_id                  Int?
+  provider                     payment_provider
+  amount                       Decimal          @db.Decimal(10, 2)
+  currency                     String           @default("KES")
+  status                       payment_status   @default(PENDING)
+  idempotency_key              String?
+  transaction_ref              String           @unique
+  merchant_request_id          String?
+  checkout_request_id          String?          @unique
+  provider_reference           String?          @unique
+  failure_reason               String?
+  attempt_count                Int              @default(1)
+  created_at                   DateTime         @default(now())
+  updated_at                   DateTime         @updatedAt
+  paid_at                      DateTime?
+  reconciliation_attempt_count Int              @default(0)
+  last_reconciliation_at       DateTime?
+  next_reconciliation_at       DateTime?
+  reconciliation_reason        String?
 
-  orders   orders @relation(fields: [order_id], references: [id], onDelete: Cascade)
-  customer   users? @relation(fields: [customer_id], references: [id], onDelete: Cascade)
+  orders                 orders                       @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  customer               users?                       @relation(fields: [customer_id], references: [id], onDelete: Cascade)
+  mpesaCallbackEvents    MpesaCallbackEvent[]
+  reconciliationAttempts MpesaReconciliationAttempt[]
 
   @@unique([customer_id, idempotency_key])
   @@index([order_id])
@@ -368,6 +374,46 @@ model payments {
   @@index([status])
   @@index([checkout_request_id])
   @@index([provider_reference])
+}
+
+model MpesaCallbackEvent {
+  id                  Int      @id @default(autoincrement())
+  payment_id          Int?
+  checkout_request_id String
+  merchant_request_id String?
+  provider_reference  String?
+  payload_hash        String   @unique
+  result_code         Int
+  result_desc         String
+  amount              Decimal? @db.Decimal(10, 2)
+  phone_number        String?
+  outcome             String
+  created_at          DateTime @default(now())
+
+  payment payments? @relation(fields: [payment_id], references: [id], onDelete: SetNull)
+
+  @@index([checkout_request_id])
+  @@index([merchant_request_id])
+  @@index([payment_id])
+  @@map("mpesa_callback_events")
+}
+
+model MpesaReconciliationAttempt {
+  id                   Int       @id @default(autoincrement())
+  payment_id           Int
+  checkout_request_id  String
+  provider_result_code Int?
+  provider_result_desc String?
+  outcome              String
+  attempt_number       Int
+  next_attempt_at      DateTime?
+  created_at           DateTime  @default(now())
+
+  payment payments @relation(fields: [payment_id], references: [id], onDelete: Cascade)
+
+  @@index([payment_id])
+  @@index([checkout_request_id])
+  @@map("mpesa_reconciliation_attempts")
 }
 
 model shipments {

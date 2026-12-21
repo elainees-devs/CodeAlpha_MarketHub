@@ -1,19 +1,7 @@
 import { Request, Response, NextFunction } from "express";
-import { createHmac, timingSafeEqual } from "crypto";
 import { paymentService } from "../services";
 import { ApiError } from "../utils";
 import type { CreatePaymentInput } from "../schemas/payment.schema";
-
-const constantTimeCompare = (left: string, right: string): boolean => {
-  const leftBuffer = Buffer.from(left);
-  const rightBuffer = Buffer.from(right);
-  if (leftBuffer.length !== rightBuffer.length) return false;
-  return timingSafeEqual(leftBuffer, rightBuffer);
-};
-
-const normalizeSignature = (signature: string): string => {
-  return signature.startsWith("sha256=") ? signature.slice(7) : signature;
-};
 
 class PaymentController {
   // =====================================================
@@ -78,8 +66,15 @@ class PaymentController {
     }
 
     const idempotencyKey = req.get("Idempotency-Key")?.trim();
-    if (idempotencyKey && (idempotencyKey.length < 16 || idempotencyKey.length > 128)) {
-      return next(new ApiError(400, "Idempotency-Key must be between 16 and 128 characters"));
+    if (!idempotencyKey) {
+      return next(new ApiError(400, "Idempotency-Key is required"));
+    }
+    if (
+      idempotencyKey.length < 16 ||
+      idempotencyKey.length > 128 ||
+      !/^[-A-Za-z0-9_]+$/.test(idempotencyKey)
+    ) {
+      return next(new ApiError(400, "Idempotency-Key must contain 16-128 alphanumeric characters, hyphen or underscore"));
     }
 
     const payment = await paymentService.createPayment(
@@ -100,36 +95,8 @@ class PaymentController {
 
   async handleMpesaCallback(req: Request, res: Response, next: NextFunction) {
     try {
-      const signatureHeader = String(req.headers["x-mpesa-signature"] ?? "");
-      const callbackSecret = process.env.MPESA_CALLBACK_SECRET;
-      const configuredToken = process.env.MPESA_CALLBACK_TOKEN;
-
-      if (process.env.MPESA_ENVIRONMENT === "production" && !callbackSecret && !configuredToken) {
-        return next(new ApiError(503, "M-Pesa callback authentication is not configured"));
-      }
-
-      if (callbackSecret) {
-        const rawBody =
-          (req as Request & { rawBody?: string }).rawBody ??
-          JSON.stringify(req.body ?? {});
-        const expectedSignature = createHmac("sha256", callbackSecret)
-          .update(rawBody)
-          .digest("hex");
-
-        if (
-          !signatureHeader ||
-          !constantTimeCompare(
-            normalizeSignature(signatureHeader),
-            expectedSignature,
-          )
-        ) {
-          return next(new ApiError(401, "Invalid M-Pesa callback signature"));
-        }
-      } else if (configuredToken && signatureHeader !== configuredToken) {
-        return next(new ApiError(401, "Unauthorized M-Pesa callback"));
-      }
-
-      await paymentService.handleMpesaCallback(req.body);
+      const rawBody = (req as Request & { rawBody?: string }).rawBody;
+      await paymentService.handleMpesaCallback(req.body, rawBody);
       return res.status(200).json({ success: true, message: "M-Pesa callback processed" });
     } catch (error: any) {
       return next(new ApiError(error.statusCode || 400, error.message));

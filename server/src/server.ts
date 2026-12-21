@@ -1,6 +1,7 @@
 import dotenv from "dotenv";
 dotenv.config();
 import app from "./app/app";
+import { paymentService } from "./services";
 
 
 dotenv.config();
@@ -15,6 +16,15 @@ const PORT = process.env.PORT || 5000;
 // =====================================================
 const server = app.listen(PORT, () => {
   console.log(`🚀 Server running on http://localhost:${PORT}`);
+
+  if (process.env.NODE_ENV !== "test") {
+    const reconciliationInterval = setInterval(() => {
+      void paymentService.reconcileUnresolvedPayments().catch((error) => {
+        console.error("M-Pesa reconciliation batch failed", error);
+      });
+    }, 60_000);
+    reconciliationInterval.unref();
+  }
 });
 
 // =====================================================
