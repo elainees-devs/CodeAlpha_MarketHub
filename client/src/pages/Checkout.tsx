@@ -12,7 +12,7 @@ import { paymentApi, type PaymentMethod } from "../services";
 
 
 type Step = "review" | "details" | "confirm" | "payment";
-type PaymentState = "IDLE" | "PAYMENT_PENDING" | "PAYMENT_PROCESSING" | "PAYMENT_SUCCESS" | "PAYMENT_FAILED";
+type PaymentState = "IDLE" | "PAYMENT_PENDING" | "PAYMENT_PROCESSING" | "PAYMENT_UNKNOWN" | "PAYMENT_SUCCESS" | "PAYMENT_FAILED";
 
 const CHECKOUT_PAYMENT_SESSION_KEY = "checkout-payment-session-v1";
 const POLL_INTERVAL_MS = 5000;
@@ -130,7 +130,10 @@ const Checkout: React.FC = () => {
         return;
       }
 
-      if (payment.status === "FAILED" || payment.status === "CANCELLED") {
+      if (payment.status === "UNKNOWN") {
+        setPaymentState("PAYMENT_UNKNOWN");
+        setPaymentError("We are verifying your payment. Please do not initiate another payment.");
+      } else if (payment.status === "FAILED" || payment.status === "CANCELLED") {
         setPaymentState("PAYMENT_FAILED");
         setPaymentError("The payment was not completed. You can retry without placing a duplicate order.");
         paymentIdempotencyKeyRef.current = null;
@@ -318,8 +321,28 @@ const Checkout: React.FC = () => {
       setPaymentState("PAYMENT_PENDING");
       persistSession({ paymentPhone: normalizedPaymentPhone, pollAttempts: 0 });
     } catch (error: unknown) {
-      setPaymentState("PAYMENT_FAILED");
-      setPaymentError(error instanceof Error ? error.message : "Payment initiation failed");
+      const requestError = error as {
+        code?: string;
+        response?: { status?: number };
+        message?: string;
+      };
+      const status = requestError.response?.status;
+      const isAmbiguousNetworkError =
+        !requestError.response ||
+        status === 502 ||
+        status === 503 ||
+        status === 504 ||
+        requestError.code === "ECONNABORTED";
+
+      if (isAmbiguousNetworkError) {
+        setPaymentState("PAYMENT_UNKNOWN");
+        setPaymentError("We are verifying your payment. Please do not initiate another payment.");
+        persistSession({ paymentPhone: normalizedPaymentPhone, pollAttempts: 0 });
+      } else {
+        setPaymentState("PAYMENT_FAILED");
+        setPaymentError(requestError.message ?? "Payment initiation failed");
+        paymentIdempotencyKeyRef.current = null;
+      }
     } finally {
       setLoading(false);
       paymentInFlightRef.current = false;
@@ -521,6 +544,9 @@ const Checkout: React.FC = () => {
           {paymentError && <p className="text-red-600">{paymentError}</p>}
           {paymentState === "PAYMENT_PENDING" && (
             <p className="text-amber-700">Waiting for a payment provider response.</p>
+          )}
+          {paymentState === "PAYMENT_UNKNOWN" && (
+            <p className="text-amber-700">We are verifying your payment. Please do not initiate another payment.</p>
           )}
           {!canAutoPoll && paymentState !== "PAYMENT_SUCCESS" && (
             <p className="text-sm text-gray-600">
