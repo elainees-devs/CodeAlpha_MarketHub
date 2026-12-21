@@ -152,31 +152,6 @@ class PaymentController {
     }
   }
 
-// =====================================================
-// MARK PAYMENT SUCCESS
-// =====================================================
-async markPaymentSuccess(req: Request, res: Response, next: NextFunction) {
-  try {
-    const id = Number(req.params.id);
-    const { transaction_ref } = req.body;
-
-    const payment = await paymentService.markPaymentSuccess(
-      id,
-      transaction_ref,
-      (req as any).user?.id
-    );
-
-    return res.status(200).json({
-      success: true,
-      message: "Payment marked as successful",
-      data: payment,
-    });
-  } catch (error: any) {
-    return next(
-      new ApiError(error.statusCode || 500, error.message)
-    );
-  }
-}
   // =====================================================
   // UPDATE PAYMENT
   // =====================================================

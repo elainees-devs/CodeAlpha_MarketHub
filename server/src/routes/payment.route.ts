@@ -62,16 +62,6 @@ router.patch(
 );
 
 // =====================================================
-// MARK PAYMENT SUCCESS
-// =====================================================
-router.patch(
-  "/:id/success",
-  authenticateMiddleware,
-  requirePermission(["PROCESS_PAYMENT"]),
-  (req, res, next) => paymentController.markPaymentSuccess(req, res, next)
-);
-
-// =====================================================
 // DELETE PAYMENT
 // =====================================================
 router.delete(

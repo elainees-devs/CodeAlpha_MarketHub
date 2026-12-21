@@ -308,13 +308,11 @@ class PaymentService {
           await tx.payments.update({
             where: { id: payment.id },
             data: {
-              status: payment_status.SUCCESS,
+              status: payment_status.UNKNOWN,
               checkout_request_id: checkoutRequestId,
-              paid_at: new Date(),
-              failure_reason: null,
+              failure_reason: "Provider reported success but provider receipt verification is pending",
             },
           });
-          await tx.orders.update({ where: { id: payment.order_id }, data: { status: "CONFIRMED" } });
         } else if (resultCode === 1032) {
           await tx.payments.update({
             where: { id: payment.id },
@@ -348,19 +346,33 @@ class PaymentService {
   ): Promise<PaymentResponse> {
     const exists = await prisma.payments.findUnique({
       where: { id },
+      include: { orders: true },
     });
 
     if (!exists) {
       throw new ApiError(404, "Payment not found");
     }
 
+    if (data.status && data.status !== "REFUNDED") {
+      throw new ApiError(400, "Only verified provider flows can change M-Pesa payment status");
+    }
+
+    if (data.status === "REFUNDED" && exists.provider !== payment_provider.MPESA) {
+      throw new ApiError(400, "Refund status is not permitted for this payment provider");
+    }
+
+    if (data.status === "REFUNDED" && exists.status !== payment_status.SUCCESS && exists.status !== payment_status.COMPLETED) {
+      throw new ApiError(409, "Only a successful payment can be refunded");
+    }
+
+    if (data.transaction_ref !== undefined) {
+      throw new ApiError(400, "Transaction references cannot be changed through a generic payment update");
+    }
+
     const updated = await prisma.payments.update({
       where: { id },
       data: {
         ...(data.status && { status: data.status as payment_status }),
-        ...(data.transaction_ref !== undefined && {
-          transaction_ref: data.transaction_ref,
-        }),
         ...(data.attempt_count !== undefined && {
           attempt_count: data.attempt_count,
         }),
@@ -378,6 +390,67 @@ class PaymentService {
     });
 
     return mapPayment(updated as PaymentEntity);
+  }
+
+  private async confirmVerifiedMpesaSuccess(input: {
+    paymentId: number;
+    checkoutRequestId: string;
+    providerReference: string;
+    callbackAmount: number;
+  }): Promise<void> {
+    await prisma.$transaction(async (tx) => {
+      const payment = await tx.payments.findUnique({
+        where: { id: input.paymentId },
+        include: { orders: true },
+      });
+
+      if (!payment) throw new ApiError(404, "M-Pesa payment not found");
+      if (payment.provider !== payment_provider.MPESA) {
+        throw new ApiError(409, "Verified M-Pesa receipt belongs to a different payment provider");
+      }
+      if (payment.currency !== "KES") {
+        throw new ApiError(400, "M-Pesa payment currency must be KES");
+      }
+      if (payment.orders.user_id !== payment.customer_id) {
+        throw new ApiError(409, "M-Pesa payment customer does not match the order customer");
+      }
+      if (payment.checkout_request_id !== input.checkoutRequestId && payment.transaction_ref !== input.checkoutRequestId) {
+        throw new ApiError(409, "M-Pesa checkout reference does not belong to this payment");
+      }
+      if (!input.providerReference) {
+        throw new ApiError(400, "M-Pesa callback is missing the receipt number");
+      }
+      if (!Number.isFinite(input.callbackAmount) || input.callbackAmount !== Number(payment.orders.total.toString())) {
+        throw new ApiError(400, "M-Pesa callback amount does not match the order total");
+      }
+
+      await tx.$queryRaw`SELECT id FROM payments WHERE id = ${payment.id} FOR UPDATE`;
+
+      const current = await tx.payments.findUnique({ where: { id: payment.id } });
+      if (!current) throw new ApiError(404, "M-Pesa payment not found");
+      if (current.status === payment_status.SUCCESS || current.status === payment_status.COMPLETED || current.status === payment_status.REFUNDED) return;
+
+      const existingReceipt = await tx.payments.findFirst({
+        where: { provider_reference: input.providerReference, id: { not: payment.id } },
+      });
+      if (existingReceipt) throw new ApiError(409, "M-Pesa receipt has already been processed");
+
+      await tx.payments.update({
+        where: { id: payment.id },
+        data: {
+          status: payment_status.SUCCESS,
+          transaction_ref: input.checkoutRequestId,
+          checkout_request_id: input.checkoutRequestId,
+          provider_reference: input.providerReference,
+          paid_at: new Date(),
+          failure_reason: null,
+        },
+      });
+      await tx.orders.update({
+        where: { id: payment.order_id },
+        data: { status: "CONFIRMED" },
+      });
+    });
   }
 
   async handleMpesaCallback(callback: unknown): Promise<void> {
@@ -435,30 +508,11 @@ class PaymentService {
       throw new ApiError(400, "M-Pesa callback is missing the receipt number");
     }
 
-    const existingReceipt = await prisma.payments.findFirst({
-      where: { provider_reference: providerReference, id: { not: payment.id } },
-    });
-    if (existingReceipt) throw new ApiError(409, "M-Pesa receipt has already been processed");
-
-    await prisma.$transaction(async (tx) => {
-      const current = await tx.payments.findUnique({ where: { id: payment.id } });
-      if (!current || current.status === payment_status.SUCCESS || current.status === payment_status.COMPLETED || current.status === payment_status.REFUNDED) return;
-
-      await tx.payments.update({
-        where: { id: payment.id },
-        data: {
-          status: payment_status.SUCCESS,
-          transaction_ref: stk.CheckoutRequestID,
-          checkout_request_id: stk.CheckoutRequestID,
-          provider_reference: providerReference,
-          paid_at: new Date(),
-          failure_reason: null,
-        },
-      });
-      await tx.orders.update({
-        where: { id: payment.order_id },
-        data: { status: "CONFIRMED" },
-      });
+    await this.confirmVerifiedMpesaSuccess({
+      paymentId: payment.id,
+      checkoutRequestId: stk.CheckoutRequestID,
+      providerReference,
+      callbackAmount,
     });
   }
 
@@ -484,57 +538,6 @@ class PaymentService {
 
     return payment ? mapPayment(payment as PaymentEntity) : null;
   }
-
-  // =====================================================
-  // MARK PAYMENT SUCCESS
-  // =====================================================
-  async markPaymentSuccess(
-  id: number,
-  transaction_ref?: string,
-  changed_by?: number,
-): Promise<PaymentResponse> {
-  const payment = await prisma.payments.findUnique({
-    where: { id },
-    include: { orders: true },
-  });
-
-  if (!payment) {
-    throw new ApiError(404, "Payment not found");
-  }
-
-  const updated = await prisma.$transaction(async (tx) => {
-    const current = await tx.payments.findUnique({ where: { id } });
-    if (!current) throw new ApiError(404, "Payment not found");
-    if (current.status === payment_status.SUCCESS || current.status === payment_status.COMPLETED || current.status === payment_status.REFUNDED) return current;
-
-    const successfulPayment = await tx.payments.update({
-      where: { id },
-      data: {
-        status: payment_status.SUCCESS,
-        paid_at: new Date(),
-        ...(transaction_ref ? { transaction_ref } : {}),
-      },
-    });
-
-    await tx.orders.update({
-      where: { id: payment.order_id },
-      data: { status: "CONFIRMED" },
-    });
-
-    return successfulPayment;
-  });
-
-  await auditLogService.createAuditLog({
-    table_name: "payments",
-    record_id: id,
-    action: "UPDATE",
-    changed_by,
-    old_data: payment,
-    new_data: updated,
-  });
-
-  return mapPayment(updated as PaymentEntity);
-}
 
   // =====================================================
   // DELETE PAYMENT
@@ -581,6 +584,14 @@ class PaymentService {
 
     if (!payment) {
       throw new ApiError(404, "Payment not found");
+    }
+
+    if (
+      payment.status === payment_status.SUCCESS ||
+      payment.status === payment_status.COMPLETED ||
+      payment.status === payment_status.REFUNDED
+    ) {
+      throw new ApiError(409, "A successful payment cannot be downgraded");
     }
 
     const updated = await prisma.payments.update({

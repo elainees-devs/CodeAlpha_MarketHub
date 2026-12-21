@@ -36,7 +36,7 @@ export const CreatePaymentSchema = z.object({
  * Update Payment Schema
  */
 export const UpdatePaymentSchema = z.object({
-  status: z.enum(PAYMENT_STATUS).optional(),
+  status: z.literal("REFUNDED").optional(),
   transaction_ref: z.string().optional(),
   attempt_count: z.number().int().min(1).optional(),
 }); 
