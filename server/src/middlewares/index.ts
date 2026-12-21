@@ -3,4 +3,4 @@ export {errorHandler} from './error.middleware';
 export {requireRole} from './role.middleware';
 export {validate} from './validate.middleware';
 export {requirePermission, checkResourcePermission, getUserPermissions} from './permission.middleware';
-export {tokenRefreshLimiter, loginLimiter, passwordChangeLimiter} from './rateLimiter.middleware';
+export {tokenRefreshLimiter, loginLimiter, passwordChangeLimiter, callbackLimiter} from './rateLimiter.middleware';

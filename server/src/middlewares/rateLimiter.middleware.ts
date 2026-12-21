@@ -1,4 +1,17 @@
-import rateLimit from "express-rate-limit";
+import rateLimit, { ipKeyGenerator } from "express-rate-limit";
+
+/**
+ * Public Safaricom callback protection
+ * Limits burst callback traffic per source IP while preserving replay/deduplication checks.
+ */
+export const callbackLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 60,
+  message: "Too many callback requests",
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => `callback:${ipKeyGenerator(req.ip || "127.0.0.1")}`,
+});
 
 /**
  * Rate limiter for token refresh endpoint
@@ -13,7 +26,9 @@ export const tokenRefreshLimiter = rateLimit({
   legacyHeaders: false,
   keyGenerator: (req) => {
     // Use user ID as key instead of IP to properly limit per-user
-    return (req as any).user?.id?.toString() || req.ip || "unknown";
+    const userId = (req as any).user?.id?.toString();
+    if (userId) return `user:${userId}`;
+    return `ip:${ipKeyGenerator(req.ip || "127.0.0.1")}`;
   },
   skip: (req) => {
     // Skip rate limiting if no authenticated user (middleware will catch)
@@ -46,7 +61,9 @@ export const passwordChangeLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   keyGenerator: (req) => {
-    return (req as any).user?.id?.toString() || req.ip || "unknown";
+    const userId = (req as any).user?.id?.toString();
+    if (userId) return `user:${userId}`;
+    return `ip:${ipKeyGenerator(req.ip || "127.0.0.1")}`;
   },
   skip: (req) => {
     return !(req as any).user;
