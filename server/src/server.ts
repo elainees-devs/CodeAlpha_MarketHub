@@ -9,7 +9,30 @@ dotenv.config();
 // =====================================================
 // ENV CONFIG
 // =====================================================
-const PORT = process.env.PORT || 5000;
+const PORT = Number(process.env.PORT || 5000);
+
+const callbackUrl = process.env.MPESA_CALLBACK_URL;
+const mpesaEnvironment = process.env.MPESA_ENVIRONMENT || "sandbox";
+
+if (!callbackUrl) {
+  throw new Error("MPESA_CALLBACK_URL is required");
+}
+
+try {
+  const parsedCallbackUrl = new URL(callbackUrl);
+  if (
+    (mpesaEnvironment === "sandbox" || mpesaEnvironment === "production") &&
+    parsedCallbackUrl.protocol !== "https:" 
+  ) {
+    throw new Error("MPESA_CALLBACK_URL must use HTTPS in sandbox or production");
+  }
+  if (parsedCallbackUrl.pathname !== "/api/payments/callback/mpesa") {
+    throw new Error("MPESA_CALLBACK_URL must end with /api/payments/callback/mpesa");
+  }
+} catch (error) {
+  if (error instanceof Error) throw error;
+  throw new Error("MPESA_CALLBACK_URL is invalid");
+}
 
 // =====================================================
 // START SERVER

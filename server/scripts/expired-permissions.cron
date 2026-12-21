@@ -1,2 +1,0 @@
-# Run at 02:00 UTC every day.
-0 2 * * * cd /absolute/path/to/CodeAlpha_MarketHub/server && npm run cleanup:expired-permissions >> logs/expired-permissions.log 2>&1

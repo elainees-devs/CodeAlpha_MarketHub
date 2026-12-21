@@ -4,8 +4,6 @@ import { persistReducer, persistStore } from "redux-persist";
 import authReducer from "../features/auth/authSlice";
 import productReducer from "../features/products/productSlice";
 import cartReducer from "../features/cart/cartSlice";
-import permissionReducer from "../features/auth/permissionSlice";
-import notificationReducer from "../features/notification/notificationSlice";
 
 // ✅ SAFE STORAGE (no imports, no Vite issues)
 const storage = {
@@ -27,8 +25,6 @@ const rootReducer = combineReducers({
   auth: authReducer,
   products: productReducer,
   cart: cartReducer,
-  permissions: permissionReducer,
-  notifications: notificationReducer,
 });
 
 // persist config

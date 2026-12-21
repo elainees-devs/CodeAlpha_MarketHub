@@ -35,7 +35,7 @@ class PaymentService {
     processingStatus: "RECEIVED" | "VALIDATED" | "PROCESSED" | "AMOUNT_MISMATCH" | "UNKNOWN_REFERENCE" | "DUPLICATE" | "FAILED";
     reconciliationReason?: string | null;
   }): Promise<void> {
-    await db.c2bTransactions.upsert({
+    await db.c2bTransaction.upsert({
       where: { transaction_id: input.transactionId },
       create: {
         payment_id: input.paymentId,

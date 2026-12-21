@@ -1,4 +1,4 @@
-jest.mock("../utils", () => {
+jest.mock("../../src/utils", () => {
   const mockPrisma: any = {
     c2bTransaction: {
       findMany: jest.fn(),
@@ -38,18 +38,18 @@ jest.mock("../utils", () => {
   };
 });
 
-jest.mock("./auditLog.service", () => ({
+jest.mock("../../src/services/auditLog.service", () => ({
   auditLogService: { createAuditLog: jest.fn().mockResolvedValue({ id: 1 }) },
 }));
 
 jest.mock("axios");
 
-import { prisma } from "../utils";
-import { paymentService } from "./payment.service";
+import { prisma } from "../../src/utils";
+import { paymentService } from "../../src/services/payment.service";
 
 const mockPrisma = prisma as any;
 
-describe("Phase 7 C2B reconciliation", () => {
+describe("C2B reconciliation", () => {
   beforeEach(() => {
     jest.clearAllMocks();
   });

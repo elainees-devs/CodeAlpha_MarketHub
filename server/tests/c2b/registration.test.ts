@@ -1,11 +1,11 @@
 jest.mock("axios");
-jest.mock("./auditLog.service", () => ({
+jest.mock("../../src/services/auditLog.service", () => ({
   auditLogService: { createAuditLog: jest.fn() },
 }));
 
 import axios from "axios";
-import { c2bRegistrationService } from "./c2bRegistration.service";
-import { auditLogService } from "./auditLog.service";
+import { c2bRegistrationService } from "../../src/services/c2bRegistration.service";
+import { auditLogService } from "../../src/services/auditLog.service";
 
 const mockAxios = axios as jest.Mocked<typeof axios>;
 const mockAuditLog = auditLogService as jest.Mocked<typeof auditLogService>;

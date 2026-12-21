@@ -1,11 +1,14 @@
-jest.mock("../utils", () => {
+jest.mock("../../src/utils", () => {
   const mockPrisma: any = {
     $queryRaw: jest.fn().mockResolvedValue([]),
     $executeRaw: jest.fn().mockResolvedValue(1),
     $transaction: jest.fn(),
-    c2bTransactions: {
+    c2bTransaction: {
       upsert: jest.fn().mockResolvedValue({ id: 1 }),
       create: jest.fn().mockResolvedValue({ id: 1 }),
+    },
+    c2bTransactions: {
+      upsert: jest.fn().mockResolvedValue({ id: 1 }),
     },
     payments: {
       findFirst: jest.fn(),
@@ -37,14 +40,14 @@ jest.mock("../utils", () => {
   };
 });
 
-jest.mock("./auditLog.service", () => ({
+jest.mock("../../src/services/auditLog.service", () => ({
   auditLogService: { createAuditLog: jest.fn() },
 }));
 
 jest.mock("axios");
 
-import { prisma } from "../utils";
-import { paymentService } from "./payment.service";
+import { prisma } from "../../src/utils";
+import { paymentService } from "../../src/services/payment.service";
 
 const mockPrisma = prisma as any;
 
@@ -220,7 +223,7 @@ describe("C2B callback endpoints", () => {
           findUnique: jest.fn().mockResolvedValue({ ...payment, status: "PROCESSING" }),
           update: jest.fn().mockResolvedValue({ ...payment, status: "SUCCESS" }),
         },
-        c2bTransactions: {
+        c2bTransaction: {
           upsert: jest.fn().mockResolvedValue({ id: 1 }),
         },
         orders: {
@@ -239,7 +242,7 @@ describe("C2B callback endpoints", () => {
   it("rejects a duplicate TransID with conflicting allocation", async () => {
     mockPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<void>) => {
       const tx = {
-        c2bTransactions: {
+        c2bTransaction: {
           upsert: jest.fn().mockResolvedValue({ id: 1 }),
         },
         $queryRaw: jest.fn().mockResolvedValue([]),
@@ -269,7 +272,7 @@ describe("C2B callback endpoints", () => {
   it("quarantines an unknown bill reference", async () => {
     mockPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<void>) => {
       const tx = {
-        c2bTransactions: {
+        c2bTransaction: {
           upsert: jest.fn().mockResolvedValue({ id: 1 }),
         },
         $queryRaw: jest.fn().mockResolvedValue([]),

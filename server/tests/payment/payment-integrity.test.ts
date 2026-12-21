@@ -1,4 +1,4 @@
-import { UpdatePaymentSchema } from "../schemas/payment.schema";
+import { UpdatePaymentSchema } from "../../src/schemas/payment.schema";
 
 jest.mock("axios", () => ({
   __esModule: true,
@@ -8,7 +8,7 @@ jest.mock("axios", () => ({
   },
 }));
 
-jest.mock("../utils", () => {
+jest.mock("../../src/utils", () => {
   const mockPrisma: any = {
     payments: {
       findUnique: jest.fn(),
@@ -48,13 +48,13 @@ jest.mock("../utils", () => {
   };
 });
 
-jest.mock("./auditLog.service", () => ({
+jest.mock("../../src/services/auditLog.service", () => ({
   auditLogService: { createAuditLog: jest.fn() },
 }));
 
 import axios from "axios";
-import { prisma as prismaClient } from "../utils";
-import { paymentService } from "./payment.service";
+import { prisma as prismaClient } from "../../src/utils";
+import { paymentService } from "../../src/services/payment.service";
 
 const mockPrisma: any = prismaClient;
 const mockAxios: any = axios;
