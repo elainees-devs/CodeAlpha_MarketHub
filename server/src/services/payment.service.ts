@@ -9,13 +9,64 @@ import {
 } from "../schemas";
 
 import { PaymentEntity, mapPayment } from "../mappers";
-import { payment_provider, payment_status } from "@prisma/client";
+import {
+  payment_provider,
+  payment_status,
+  c2b_transaction_status,
+  c2b_transaction_type,
+} from "@prisma/client";
 
 import { auditLogService } from "./auditLog.service";
 import { createHash, randomUUID } from "crypto";
 import axios from "axios";
 
 class PaymentService {
+  private async recordC2bTransaction(db: any, input: {
+    paymentId: number | null;
+    orderId: number | null;
+    transactionId: string;
+    transactionType: "VALIDATION" | "CONFIRMATION";
+    transactionTime: Date | null;
+    transactionAmount: number;
+    businessShortcode: string;
+    billReference: string;
+    phoneNumber?: string | null;
+    providerResponse?: unknown;
+    processingStatus: "RECEIVED" | "VALIDATED" | "PROCESSED" | "AMOUNT_MISMATCH" | "UNKNOWN_REFERENCE" | "DUPLICATE" | "FAILED";
+    reconciliationReason?: string | null;
+  }): Promise<void> {
+    await db.c2bTransactions.upsert({
+      where: { transaction_id: input.transactionId },
+      create: {
+        payment_id: input.paymentId,
+        order_id: input.orderId,
+        transaction_id: input.transactionId,
+        transaction_type: c2b_transaction_type[input.transactionType],
+        transaction_time: input.transactionTime,
+        transaction_amount: input.transactionAmount,
+        business_shortcode: input.businessShortcode,
+        bill_reference: input.billReference,
+        phone_number: input.phoneNumber ?? null,
+        provider_response: input.providerResponse ?? undefined,
+        processing_status: c2b_transaction_status[input.processingStatus],
+        reconciliation_reason: input.reconciliationReason ?? null,
+      },
+      update: {
+        payment_id: input.paymentId,
+        order_id: input.orderId,
+        transaction_type: c2b_transaction_type[input.transactionType],
+        transaction_time: input.transactionTime,
+        transaction_amount: input.transactionAmount,
+        business_shortcode: input.businessShortcode,
+        bill_reference: input.billReference,
+        phone_number: input.phoneNumber ?? null,
+        provider_response: input.providerResponse ?? undefined,
+        processing_status: c2b_transaction_status[input.processingStatus],
+        reconciliation_reason: input.reconciliationReason ?? null,
+      },
+    });
+  }
+
   private async findCallbackEvent(payloadHash: string): Promise<{ id: number; outcome: string } | null> {
     const rows = await prisma.$queryRaw<Array<{ id: number; outcome: string }>>`
       SELECT id, outcome FROM mpesa_callback_events
@@ -838,14 +889,56 @@ class PaymentService {
       include: { orders: true },
     });
     if (!payment) {
+      await this.recordC2bTransaction(prisma, {
+        paymentId: null,
+        orderId: null,
+        transactionId: parsed.data.TransID,
+        transactionType: "VALIDATION",
+        transactionTime: timestamp,
+        transactionAmount: parsed.data.TransAmount,
+        businessShortcode: parsed.data.BusinessShortCode,
+        billReference: parsed.data.BillRefNumber,
+        phoneNumber: parsed.data.MSISDN,
+        providerResponse: parsed.data,
+        processingStatus: "UNKNOWN_REFERENCE",
+        reconciliationReason: "C2B validation bill reference is unknown or ineligible",
+      });
       return this.c2bResult(1, "Rejected - unknown or ineligible bill reference");
     }
     if (
       parsed.data.TransAmount !== Number(payment.amount.toString()) ||
       parsed.data.TransAmount !== Number(payment.orders.total.toString())
     ) {
+      await this.recordC2bTransaction(prisma, {
+        paymentId: payment.id,
+        orderId: payment.order_id,
+        transactionId: parsed.data.TransID,
+        transactionType: "VALIDATION",
+        transactionTime: timestamp,
+        transactionAmount: parsed.data.TransAmount,
+        businessShortcode: parsed.data.BusinessShortCode,
+        billReference: parsed.data.BillRefNumber,
+        phoneNumber: parsed.data.MSISDN,
+        providerResponse: parsed.data,
+        processingStatus: "AMOUNT_MISMATCH",
+        reconciliationReason: "C2B validation amount does not match the order total",
+      });
       return this.c2bResult(1, "Rejected - amount mismatch");
     }
+
+    await this.recordC2bTransaction(prisma, {
+      paymentId: payment.id,
+      orderId: payment.order_id,
+      transactionId: parsed.data.TransID,
+      transactionType: "VALIDATION",
+      transactionTime: timestamp,
+      transactionAmount: parsed.data.TransAmount,
+      businessShortcode: parsed.data.BusinessShortCode,
+      billReference: parsed.data.BillRefNumber,
+      phoneNumber: parsed.data.MSISDN,
+      providerResponse: parsed.data,
+      processingStatus: "VALIDATED",
+    });
 
     return this.c2bResult(0, "Accepted");
   }
@@ -900,6 +993,20 @@ class PaymentService {
           const conflicting =
             existingReference.c2b_payment_reference !== billReference ||
             Number(existingReference.amount.toString()) !== c2b.TransAmount;
+          await this.recordC2bTransaction(tx, {
+            paymentId: existingReference.id,
+            orderId: existingReference.order_id,
+            transactionId: c2b.TransID,
+            transactionType: "CONFIRMATION",
+            transactionTime: timestamp,
+            transactionAmount: c2b.TransAmount,
+            businessShortcode: c2b.BusinessShortCode,
+            billReference: c2b.BillRefNumber,
+            phoneNumber: c2b.MSISDN,
+            providerResponse: c2b,
+            processingStatus: "DUPLICATE",
+            reconciliationReason: conflicting ? "Duplicate C2B transaction conflicts" : "Duplicate C2B transaction replay",
+          });
           await this.recordCallbackEvent(tx, {
             paymentId: existingReference.id,
             checkoutRequestId: c2b.TransID,
@@ -924,6 +1031,20 @@ class PaymentService {
         });
 
         if (!payment) {
+          await this.recordC2bTransaction(tx, {
+            paymentId: null,
+            orderId: null,
+            transactionId: c2b.TransID,
+            transactionType: "CONFIRMATION",
+            transactionTime: timestamp,
+            transactionAmount: c2b.TransAmount,
+            businessShortcode: c2b.BusinessShortCode,
+            billReference: c2b.BillRefNumber,
+            phoneNumber: c2b.MSISDN,
+            providerResponse: c2b,
+            processingStatus: "UNKNOWN_REFERENCE",
+            reconciliationReason: "C2B payment could not be matched to an order",
+          });
           await this.recordCallbackEvent(tx, {
             paymentId: null,
             checkoutRequestId: c2b.TransID,
@@ -964,6 +1085,20 @@ class PaymentService {
           c2b.TransAmount !== Number(payment.amount.toString()) ||
           c2b.TransAmount !== Number(payment.orders.total.toString())
         ) {
+          await this.recordC2bTransaction(tx, {
+            paymentId: payment.id,
+            orderId: payment.order_id,
+            transactionId: c2b.TransID,
+            transactionType: "CONFIRMATION",
+            transactionTime: timestamp,
+            transactionAmount: c2b.TransAmount,
+            businessShortcode: c2b.BusinessShortCode,
+            billReference: c2b.BillRefNumber,
+            phoneNumber: c2b.MSISDN,
+            providerResponse: c2b,
+            processingStatus: "AMOUNT_MISMATCH",
+            reconciliationReason: "C2B payment amount does not match the order total",
+          });
           await this.recordCallbackEvent(tx, {
             paymentId: payment.id,
             checkoutRequestId: c2b.TransID,
@@ -1013,6 +1148,19 @@ class PaymentService {
           where: { id: payment.order_id },
           data: { status: "CONFIRMED" },
         });
+        await this.recordC2bTransaction(tx, {
+          paymentId: payment.id,
+          orderId: payment.order_id,
+          transactionId: c2b.TransID,
+          transactionType: "CONFIRMATION",
+          transactionTime: timestamp,
+          transactionAmount: c2b.TransAmount,
+          businessShortcode: c2b.BusinessShortCode,
+          billReference: c2b.BillRefNumber,
+          phoneNumber: c2b.MSISDN,
+          providerResponse: c2b,
+          processingStatus: "PROCESSED",
+        });
         await this.recordCallbackEvent(tx, {
           paymentId: payment.id,
           checkoutRequestId: c2b.TransID,
@@ -1042,6 +1190,20 @@ class PaymentService {
   ): Promise<void> {
     try {
       await prisma.$transaction(async (tx) => {
+        await this.recordC2bTransaction(tx, {
+          paymentId,
+          orderId: null,
+          transactionId: c2b.TransID,
+          transactionType: "CONFIRMATION",
+          transactionTime: this.parseC2bTimestamp(c2b.TransTime),
+          transactionAmount: c2b.TransAmount,
+          businessShortcode: c2b.BusinessShortCode,
+          billReference: c2b.BillRefNumber,
+          phoneNumber: c2b.MSISDN,
+          providerResponse: c2b,
+          processingStatus: "FAILED",
+          reconciliationReason: outcome,
+        });
         await this.recordCallbackEvent(tx, {
           paymentId,
           checkoutRequestId: c2b.TransID,

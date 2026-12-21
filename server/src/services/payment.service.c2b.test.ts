@@ -3,6 +3,10 @@ jest.mock("../utils", () => {
     $queryRaw: jest.fn().mockResolvedValue([]),
     $executeRaw: jest.fn().mockResolvedValue(1),
     $transaction: jest.fn(),
+    c2bTransactions: {
+      upsert: jest.fn().mockResolvedValue({ id: 1 }),
+      create: jest.fn().mockResolvedValue({ id: 1 }),
+    },
     payments: {
       findFirst: jest.fn(),
       findUnique: jest.fn(),
@@ -126,6 +130,9 @@ describe("C2B callback endpoints", () => {
           findUnique: jest.fn().mockResolvedValue({ ...payment, status: "PROCESSING" }),
           update: jest.fn().mockResolvedValue({ ...payment, status: "SUCCESS" }),
         },
+        c2bTransactions: {
+          upsert: jest.fn().mockResolvedValue({ id: 1 }),
+        },
         orders: {
           update: jest.fn().mockResolvedValue({ id: 41, status: "CONFIRMED" }),
         },
@@ -139,9 +146,42 @@ describe("C2B callback endpoints", () => {
     });
   });
 
+  it("rejects a duplicate TransID with conflicting allocation", async () => {
+    mockPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<void>) => {
+      const tx = {
+        c2bTransactions: {
+          upsert: jest.fn().mockResolvedValue({ id: 1 }),
+        },
+        $queryRaw: jest.fn().mockResolvedValue([]),
+        $executeRaw: jest.fn().mockResolvedValue(1),
+        payments: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: 12,
+            order_id: 41,
+            c2b_payment_reference: "MH000041A1B2C3D4",
+            amount: { toString: () => "100.00" },
+            status: "SUCCESS",
+          }),
+          findUnique: jest.fn(),
+          update: jest.fn(),
+        },
+        orders: { update: jest.fn() },
+      };
+      await callback(tx);
+    });
+
+    await expect(paymentService.handleC2bConfirmation(validPayload, JSON.stringify(validPayload))).resolves.toEqual({
+      ResultCode: 1,
+      ResultDesc: "C2B payment rejected and quarantined",
+    });
+  });
+
   it("quarantines an unknown bill reference", async () => {
     mockPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<void>) => {
       const tx = {
+        c2bTransactions: {
+          upsert: jest.fn().mockResolvedValue({ id: 1 }),
+        },
         $queryRaw: jest.fn().mockResolvedValue([]),
         $executeRaw: jest.fn().mockResolvedValue(1),
         payments: {

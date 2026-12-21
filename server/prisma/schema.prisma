@@ -23,6 +23,21 @@ enum payment_provider {
   COD
 }
 
+enum c2b_transaction_status {
+  RECEIVED
+  VALIDATED
+  PROCESSED
+  AMOUNT_MISMATCH
+  UNKNOWN_REFERENCE
+  DUPLICATE
+  FAILED
+}
+
+enum c2b_transaction_type {
+  VALIDATION
+  CONFIRMATION
+}
+
 enum payment_status {
   PENDING
   PROCESSING
@@ -316,9 +331,10 @@ model orders {
 
   users users? @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
-  order_items order_items[]
-  payments    payments[]
-  shipments   shipments[]
+  order_items     order_items[]
+  payments        payments[]
+  shipments       shipments[]
+  c2bTransactions C2bTransaction[]
 
   @@unique([user_id, checkout_idempotency_key])
   @@index([user_id])
@@ -369,6 +385,7 @@ model payments {
   customer               users?                       @relation(fields: [customer_id], references: [id], onDelete: Cascade)
   mpesaCallbackEvents    MpesaCallbackEvent[]
   reconciliationAttempts MpesaReconciliationAttempt[]
+  c2bTransactions        C2bTransaction[]
 
   @@unique([customer_id, idempotency_key])
   @@index([order_id])
@@ -399,6 +416,33 @@ model MpesaCallbackEvent {
   @@index([merchant_request_id])
   @@index([payment_id])
   @@map("mpesa_callback_events")
+}
+
+model C2bTransaction {
+  id                    Int                    @id @default(autoincrement())
+  payment_id            Int?
+  order_id              Int?
+  transaction_id        String                 @unique
+  transaction_type      c2b_transaction_type
+  transaction_time      DateTime?
+  transaction_amount    Decimal                @db.Decimal(10, 2)
+  business_shortcode    String
+  bill_reference        String
+  phone_number          String?
+  provider_response     Json?
+  processing_status     c2b_transaction_status @default(RECEIVED)
+  reconciliation_reason String?
+  created_at            DateTime               @default(now())
+  updated_at            DateTime               @updatedAt
+
+  payment payments? @relation(fields: [payment_id], references: [id], onDelete: SetNull)
+  order   orders?   @relation(fields: [order_id], references: [id], onDelete: SetNull)
+
+  @@index([bill_reference])
+  @@index([payment_id])
+  @@index([order_id])
+  @@index([processing_status])
+  @@map("c2b_transactions")
 }
 
 model MpesaReconciliationAttempt {
