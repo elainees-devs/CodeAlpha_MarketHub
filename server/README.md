@@ -118,6 +118,11 @@ MPESA_SHORTCODE=your_shortcode
 MPESA_PASSKEY=your_passkey
 MPESA_CALLBACK_URL=https://your-domain/api/payments/callback/mpesa
 
+# M-Pesa C2B Paybill URL registration (separate from STK callback)
+MPESA_C2B_CONFIRMATION_URL=https://your-domain/api/payments/c2b/confirmation
+MPESA_C2B_VALIDATION_URL=https://your-domain/api/payments/c2b/validation
+MPESA_C2B_RESPONSE_TYPE=Completed
+
 # Callback verification (preferred)
 MPESA_CALLBACK_SECRET=shared_hmac_secret
 
@@ -249,7 +254,10 @@ The previous client-only `KES 5` value was a placeholder and is not a real shipp
 - `GET    /api/payments/user/:user_id` — Get user payments (admin/staff)
 - `POST   /api/payments/order/:order_id` — Create payment for order (auth)
 - `GET    /api/payments/order/:order_id/status` — Get latest payment status for an order (auth + owner)
-- `POST   /api/payments/callback/mpesa` — Receive M-Pesa callback webhook
+- `POST   /api/payments/callback/mpesa` — Receive M-Pesa STK Push callback webhook
+- `POST   /api/payments/callback/mpesa/c2b/validation` — Receive C2B validation callbacks
+- `POST   /api/payments/callback/mpesa/c2b/confirmation` — Receive C2B confirmation callbacks
+- `POST   /api/payments/c2b/register-url` — Register C2B confirmation and validation URLs (admin only)
 - `PATCH  /api/payments/:id` — Update payment (auth)
 - `PATCH  /api/payments/:id/success` — Mark payment as success (auth)
 - `POST   /api/payments/:id/fail` — Mark payment as failed (auth)

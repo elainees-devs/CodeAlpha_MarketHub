@@ -1,6 +1,6 @@
 import { apiClient } from "./apiClient";
 
-export type PaymentMethod = "MPESA" | "COD";
+export type PaymentMethod = "MPESA" | "MPESA_C2B" | "COD";
 
 export type PaymentStatus =
   | "PENDING"
@@ -20,6 +20,9 @@ export type Payment = {
   amount: number;
   status: PaymentStatus;
   transaction_ref: string;
+  c2b_payment_reference?: string;
+  c2b_paybill_number?: string;
+  c2b_amount?: number;
   attempt_count: number;
   created_at: string;
 };

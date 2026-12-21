@@ -1,5 +1,5 @@
 import { Request, Response, NextFunction } from "express";
-import { paymentService } from "../services";
+import { c2bRegistrationService, paymentService } from "../services";
 import { ApiError } from "../utils";
 import type { CreatePaymentInput } from "../schemas/payment.schema";
 
@@ -101,6 +101,33 @@ class PaymentController {
     } catch (error: any) {
       return next(new ApiError(error.statusCode || 400, error.message));
     }
+  }
+
+  async registerC2bUrls(req: Request, res: Response, next: NextFunction) {
+    try {
+      const changedBy = (req as any).user?.id;
+      const sessionId = (req as any).session_id;
+      const result = await c2bRegistrationService.registerUrls(changedBy, sessionId);
+
+      return res.status(200).json({
+        success: true,
+        message: "M-Pesa C2B URLs registered successfully",
+        data: result,
+      });
+    } catch (error: any) {
+      return next(new ApiError(error.statusCode || 502, error.message));
+    }
+  }
+
+  async handleC2bValidation(req: Request, res: Response, _next: NextFunction) {
+    const result = await paymentService.handleC2bValidation(req.body);
+    return res.status(200).json(result);
+  }
+
+  async handleC2bConfirmation(req: Request, res: Response, _next: NextFunction) {
+    const rawBody = (req as Request & { rawBody?: string }).rawBody;
+    const result = await paymentService.handleC2bConfirmation(req.body, rawBody);
+    return res.status(200).json(result);
   }
 
   async getPaymentStatusForOrder(req: Request, res: Response, next: NextFunction) {

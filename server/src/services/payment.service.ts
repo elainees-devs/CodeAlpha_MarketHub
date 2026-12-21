@@ -4,6 +4,8 @@ import {
   CreatePaymentInput,
   UpdatePaymentInput,
   MpesaCallbackSchema,
+  C2bCallbackSchema,
+  C2bCallbackInput,
 } from "../schemas";
 
 import { PaymentEntity, mapPayment } from "../mappers";
@@ -14,9 +16,9 @@ import { createHash, randomUUID } from "crypto";
 import axios from "axios";
 
 class PaymentService {
-  private async findCallbackEvent(payloadHash: string): Promise<{ id: number } | null> {
-    const rows = await prisma.$queryRaw<Array<{ id: number }>>`
-      SELECT id FROM mpesa_callback_events
+  private async findCallbackEvent(payloadHash: string): Promise<{ id: number; outcome: string } | null> {
+    const rows = await prisma.$queryRaw<Array<{ id: number; outcome: string }>>`
+      SELECT id, outcome FROM mpesa_callback_events
       WHERE payload_hash = ${payloadHash}
       LIMIT 1
     `;
@@ -130,20 +132,22 @@ class PaymentService {
       throw new ApiError(400, "Idempotency-Key format is invalid");
     }
 
-    if (data.provider !== "MPESA") {
+    if (data.provider !== "MPESA" && data.provider !== "MPESA_C2B") {
       throw new ApiError(
         503,
         `${data.provider} is not configured for live payments`,
       );
     }
 
-    const required = [
-      "MPESA_CONSUMER_KEY",
-      "MPESA_CONSUMER_SECRET",
-      "MPESA_SHORTCODE",
-      "MPESA_PASSKEY",
-      "MPESA_CALLBACK_URL",
-    ];
+    const required = data.provider === "MPESA_C2B"
+      ? ["MPESA_SHORTCODE", "MPESA_C2B_CONFIRMATION_URL", "MPESA_C2B_VALIDATION_URL"]
+      : [
+          "MPESA_CONSUMER_KEY",
+          "MPESA_CONSUMER_SECRET",
+          "MPESA_SHORTCODE",
+          "MPESA_PASSKEY",
+          "MPESA_CALLBACK_URL",
+        ];
     const missing = required.filter((name) => !process.env[name]);
     if (missing.length > 0) {
       throw new ApiError(
@@ -174,7 +178,11 @@ class PaymentService {
       if (existingByKey) {
         if (
           existingByKey.order_id !== order_id ||
-          existingByKey.provider !== payment_provider.MPESA ||
+          existingByKey.provider !== (
+            data.provider === "MPESA_C2B"
+              ? payment_provider.MPESA_C2B
+              : payment_provider.MPESA
+          ) ||
           Number(existingByKey.amount.toString()) !== Number(order.total.toString()) ||
           existingByKey.currency !== "KES"
         ) {
@@ -195,7 +203,7 @@ class PaymentService {
       const unresolved = await tx.payments.findFirst({
         where: {
           order_id,
-          provider: payment_provider.MPESA,
+          provider: { in: [payment_provider.MPESA, payment_provider.MPESA_C2B] },
           status: {
             in: [
               payment_status.PENDING,
@@ -211,7 +219,10 @@ class PaymentService {
       }
 
       const latestAttempt = await tx.payments.findFirst({
-        where: { order_id, provider: payment_provider.MPESA },
+        where: {
+          order_id,
+          provider: { in: [payment_provider.MPESA, payment_provider.MPESA_C2B] },
+        },
         orderBy: { created_at: "desc" },
         select: { attempt_count: true },
       });
@@ -222,12 +233,23 @@ class PaymentService {
           amount: order.total,
           customer_id: data.user_id,
           idempotency_key: data.idempotency_key,
-          provider: payment_provider.MPESA,
+          provider: data.provider === "MPESA_C2B"
+            ? payment_provider.MPESA_C2B
+            : payment_provider.MPESA,
           transaction_ref: randomUUID(),
           status: payment_status.PENDING,
           attempt_count: latestAttempt ? latestAttempt.attempt_count + 1 : 1,
         },
       });
+
+      if (data.provider === "MPESA_C2B") {
+        const c2bReference = `MH${order_id.toString().padStart(6, "0")}${randomUUID().replace(/[^A-Z0-9]/gi, "").slice(0, 8).toUpperCase()}`;
+        const withReference = await tx.payments.update({
+          where: { id: payment.id },
+          data: { c2b_payment_reference: c2bReference },
+        });
+        return { payment: withReference, initiate: true };
+      }
 
       return { payment, initiate: true };
     });
@@ -752,6 +774,290 @@ class PaymentService {
         outcome: "PROCESSED_SUCCESS",
       });
     });
+  }
+
+  private parseC2bBillReference(value: string): number | null {
+    const normalized = value.trim().toUpperCase();
+    const prefixed = normalized.match(/^(?:MARKETHUB[-_:]?|ORDER[-_:]?|PAYMENT[-_:]?)(\d+)$/);
+    if (prefixed) return Number(prefixed[1]);
+    return /^\d+$/.test(normalized) ? Number(normalized) : null;
+  }
+
+  private parseC2bTimestamp(value: string): Date | null {
+    const match = value.match(/^([0-9]{4})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})([0-9]{2})$/);
+    if (!match) return null;
+
+    const [, year, month, day, hour, minute, second] = match;
+    const date = new Date(Date.UTC(
+      Number(year),
+      Number(month) - 1,
+      Number(day),
+      Number(hour),
+      Number(minute),
+      Number(second),
+    ));
+
+    if (
+      date.getUTCFullYear() !== Number(year) ||
+      date.getUTCMonth() !== Number(month) - 1 ||
+      date.getUTCDate() !== Number(day) ||
+      date.getUTCHours() !== Number(hour) ||
+      date.getUTCMinutes() !== Number(minute) ||
+      date.getUTCSeconds() !== Number(second)
+    ) return null;
+    return date;
+  }
+
+  private c2bResult(resultCode: number, resultDesc: string) {
+    return { ResultCode: resultCode, ResultDesc: resultDesc };
+  }
+
+  async handleC2bValidation(callback: unknown): Promise<{ ResultCode: number; ResultDesc: string }> {
+    const parsed = C2bCallbackSchema.safeParse(callback);
+    if (!parsed.success) {
+      return this.c2bResult(1, "Rejected - invalid C2B payload");
+    }
+
+    const configuredShortCode = process.env.MPESA_SHORTCODE;
+    if (!configuredShortCode || parsed.data.BusinessShortCode !== configuredShortCode) {
+      return this.c2bResult(1, "Rejected - invalid merchant shortcode");
+    }
+
+    const timestamp = this.parseC2bTimestamp(parsed.data.TransTime);
+    if (!timestamp) {
+      return this.c2bResult(1, "Rejected - invalid transaction timestamp");
+    }
+
+    const billReference = parsed.data.BillRefNumber.trim().toUpperCase();
+    const payment = await prisma.payments.findFirst({
+      where: {
+        c2b_payment_reference: billReference,
+        provider: payment_provider.MPESA_C2B,
+        status: { in: [payment_status.PENDING, payment_status.PROCESSING, payment_status.UNKNOWN] },
+      },
+      include: { orders: true },
+    });
+    if (!payment) {
+      return this.c2bResult(1, "Rejected - unknown or ineligible bill reference");
+    }
+    if (
+      parsed.data.TransAmount !== Number(payment.amount.toString()) ||
+      parsed.data.TransAmount !== Number(payment.orders.total.toString())
+    ) {
+      return this.c2bResult(1, "Rejected - amount mismatch");
+    }
+
+    return this.c2bResult(0, "Accepted");
+  }
+
+  async handleC2bConfirmation(
+    callback: unknown,
+    rawBody?: string,
+  ): Promise<{ ResultCode: number; ResultDesc: string }> {
+    const parsed = C2bCallbackSchema.safeParse(callback);
+    if (!parsed.success) {
+      return this.c2bResult(1, "Rejected - invalid C2B payload");
+    }
+
+    const c2b = parsed.data as C2bCallbackInput;
+    const payloadHash = createHash("sha256")
+      .update(rawBody ?? JSON.stringify(c2b))
+      .digest("hex");
+
+    const existingPayload = await this.findCallbackEvent(payloadHash);
+    if (existingPayload) {
+      if (existingPayload.outcome === "PROCESSED_C2B_SUCCESS") {
+        return this.c2bResult(0, "C2B Payment Accepted");
+      }
+      return this.c2bResult(1, "C2B payment was already quarantined");
+    }
+
+    const configuredShortCode = process.env.MPESA_SHORTCODE;
+    if (!configuredShortCode || c2b.BusinessShortCode !== configuredShortCode) {
+      await this.recordC2bIncident(payloadHash, c2b, null, "SHORTCODE_MISMATCH");
+      return this.c2bResult(1, "Rejected - invalid merchant shortcode");
+    }
+
+    const timestamp = this.parseC2bTimestamp(c2b.TransTime);
+    if (!timestamp) {
+      await this.recordC2bIncident(payloadHash, c2b, null, "INVALID_TRANSACTION_TIMESTAMP");
+      return this.c2bResult(1, "Rejected - invalid transaction timestamp");
+    }
+
+    const billReference = c2b.BillRefNumber.trim().toUpperCase();
+    if (!/^MH[A-Z0-9]{14}$/.test(billReference)) {
+      await this.recordC2bIncident(payloadHash, c2b, null, "INVALID_BILL_REFERENCE_FORMAT");
+      return this.c2bResult(1, "Rejected - invalid bill reference");
+    }
+
+    try {
+      await prisma.$transaction(async (tx) => {
+        const existingReference = await tx.payments.findFirst({
+          where: { provider_reference: c2b.TransID },
+          include: { orders: true },
+        });
+        if (existingReference) {
+          const conflicting =
+            existingReference.c2b_payment_reference !== billReference ||
+            Number(existingReference.amount.toString()) !== c2b.TransAmount;
+          await this.recordCallbackEvent(tx, {
+            paymentId: existingReference.id,
+            checkoutRequestId: c2b.TransID,
+            merchantRequestId: null,
+            providerReference: c2b.TransID,
+            payloadHash,
+            resultCode: 1,
+            resultDesc: conflicting ? "Duplicate C2B transaction conflicts" : "Duplicate C2B transaction replay",
+            amount: c2b.TransAmount,
+            phoneNumber: c2b.MSISDN ?? null,
+            outcome: conflicting ? "QUARANTINED_C2B_DUPLICATE_CONFLICT" : "QUARANTINED_C2B_DUPLICATE_REPLAY",
+          });
+          throw new ApiError(409, "Safaricom C2B transaction ID has already been processed");
+        }
+
+        const payment = await tx.payments.findFirst({
+          where: {
+            c2b_payment_reference: billReference,
+            provider: payment_provider.MPESA_C2B,
+          },
+          include: { orders: true },
+        });
+
+        if (!payment) {
+          await this.recordCallbackEvent(tx, {
+            paymentId: null,
+            checkoutRequestId: c2b.TransID,
+            merchantRequestId: null,
+            providerReference: c2b.TransID,
+            payloadHash,
+            resultCode: 1,
+            resultDesc: "C2B payment could not be matched",
+            amount: c2b.TransAmount,
+            phoneNumber: c2b.MSISDN ?? null,
+            outcome: "QUARANTINED_UNKNOWN_C2B_BILL_REF",
+          });
+          throw new ApiError(404, "C2B payment could not be matched to an order");
+        }
+
+        if (
+          payment.status === payment_status.SUCCESS ||
+          payment.status === payment_status.COMPLETED
+        ) {
+          if (payment.provider_reference === c2b.TransID) return;
+          throw new ApiError(409, "Order is already paid with a different provider reference");
+        }
+
+        if (
+          payment.status !== payment_status.PENDING &&
+          payment.status !== payment_status.PROCESSING &&
+          payment.status !== payment_status.UNKNOWN
+        ) {
+          throw new ApiError(409, "C2B payment is not eligible for allocation");
+        }
+        if (payment.orders.user_id !== payment.customer_id) {
+          throw new ApiError(409, "C2B payment customer does not match the order customer");
+        }
+        if (payment.currency !== "KES") {
+          throw new ApiError(400, "C2B payment currency must be KES");
+        }
+        if (
+          c2b.TransAmount !== Number(payment.amount.toString()) ||
+          c2b.TransAmount !== Number(payment.orders.total.toString())
+        ) {
+          await this.recordCallbackEvent(tx, {
+            paymentId: payment.id,
+            checkoutRequestId: c2b.TransID,
+            merchantRequestId: null,
+            providerReference: c2b.TransID,
+            payloadHash,
+            resultCode: 1,
+            resultDesc: "C2B payment amount mismatch",
+            amount: c2b.TransAmount,
+            phoneNumber: c2b.MSISDN ?? null,
+            outcome: "QUARANTINED_C2B_AMOUNT_MISMATCH",
+          });
+          throw new ApiError(400, "C2B payment amount does not match the order total");
+        }
+
+        await tx.$queryRaw`SELECT id FROM payments WHERE id = ${payment.id} FOR UPDATE`;
+
+        const current = await tx.payments.findUnique({ where: { id: payment.id } });
+        if (!current) throw new ApiError(404, "C2B payment record not found");
+        if (
+          current.status === payment_status.SUCCESS ||
+          current.status === payment_status.COMPLETED
+        ) {
+          if (current.provider_reference === c2b.TransID) return;
+          throw new ApiError(409, "C2B payment has already been confirmed");
+        }
+
+        const duplicate = await tx.payments.findFirst({
+          where: { provider_reference: c2b.TransID, id: { not: payment.id } },
+        });
+        if (duplicate) {
+          throw new ApiError(409, "Safaricom C2B transaction ID has already been processed");
+        }
+
+        await tx.payments.update({
+          where: { id: payment.id },
+          data: {
+            status: payment_status.SUCCESS,
+            transaction_ref: c2b.TransID,
+            provider_reference: c2b.TransID,
+            paid_at: timestamp,
+            failure_reason: null,
+            reconciliation_reason: null,
+          },
+        });
+        await tx.orders.update({
+          where: { id: payment.order_id },
+          data: { status: "CONFIRMED" },
+        });
+        await this.recordCallbackEvent(tx, {
+          paymentId: payment.id,
+          checkoutRequestId: c2b.TransID,
+          merchantRequestId: null,
+          providerReference: c2b.TransID,
+          payloadHash,
+          resultCode: 0,
+          resultDesc: "C2B payment confirmed",
+          amount: c2b.TransAmount,
+          phoneNumber: c2b.MSISDN ?? null,
+          outcome: "PROCESSED_C2B_SUCCESS",
+        });
+      });
+
+      return this.c2bResult(0, "C2B Payment Accepted");
+    } catch (error) {
+      await this.recordC2bIncident(payloadHash, c2b, null, "C2B_CONFIRMATION_PROCESSING_FAILED");
+      return this.c2bResult(1, "C2B payment rejected and quarantined");
+    }
+  }
+
+  private async recordC2bIncident(
+    payloadHash: string,
+    c2b: C2bCallbackInput,
+    paymentId: number | null,
+    outcome: string,
+  ): Promise<void> {
+    try {
+      await prisma.$transaction(async (tx) => {
+        await this.recordCallbackEvent(tx, {
+          paymentId,
+          checkoutRequestId: c2b.TransID,
+          merchantRequestId: null,
+          providerReference: c2b.TransID,
+          payloadHash,
+          resultCode: 1,
+          resultDesc: outcome,
+          amount: c2b.TransAmount,
+          phoneNumber: c2b.MSISDN ?? null,
+          outcome,
+        });
+      });
+    } catch (error) {
+      console.error("Unable to record C2B callback incident", { outcome, transId: c2b.TransID });
+    }
   }
 
   async handleMpesaCallback(

@@ -73,6 +73,11 @@ const Checkout: React.FC = () => {
   const [createdOrderId, setCreatedOrderId] = useState<number | null>(initialPersistedSession?.orderId ?? null);
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [paymentPhone, setPaymentPhone] = useState(initialPersistedSession?.paymentPhone ?? "");
+  const [c2bInstructions, setC2bInstructions] = useState<{
+    paybillNumber: string;
+    accountReference: string;
+    amount: number;
+  } | null>(null);
   const [autoPollCount, setAutoPollCount] = useState(() => Math.min(initialPersistedSession?.pollAttempts ?? 0, MAX_AUTO_POLL_ATTEMPTS));
   const [isCheckingStatus, setIsCheckingStatus] = useState(false);
 
@@ -232,7 +237,7 @@ const Checkout: React.FC = () => {
         customer_name: shipmentData.customer_name,
         customer_email: shipmentData.customer_email,
         city: shipmentData.city,
-        payment_method: paymentMethod === "COD" ? "COD" : "MPESA",
+        payment_method: paymentMethod === "COD" ? "COD" : paymentMethod,
 
         cartItems: cart.map((item) => ({
           product_id: item.id,
@@ -285,7 +290,7 @@ const Checkout: React.FC = () => {
     if (paymentMethod === "COD") return;
 
     const normalizedPaymentPhone = paymentPhone.trim();
-    if (!normalizedPaymentPhone) {
+    if (paymentMethod === "MPESA" && !normalizedPaymentPhone) {
       setPaymentState("PAYMENT_FAILED");
       setPaymentError("Enter the M-Pesa phone number to continue.");
       return;
@@ -306,6 +311,14 @@ const Checkout: React.FC = () => {
       }, {
         idempotencyKey: paymentIdempotencyKeyRef.current,
       });
+
+      if (payment.provider === "MPESA_C2B" && payment.c2b_payment_reference) {
+        setC2bInstructions({
+          paybillNumber: payment.c2b_paybill_number ?? "",
+          accountReference: payment.c2b_payment_reference,
+          amount: payment.c2b_amount ?? payment.amount,
+        });
+      }
 
       if (payment.status === "SUCCESS" || payment.status === "COMPLETED") {
         setPaymentState("PAYMENT_SUCCESS");
@@ -500,6 +513,13 @@ const Checkout: React.FC = () => {
               </button>
               <button
                 type="button"
+                onClick={() => setPaymentMethod("MPESA_C2B")}
+                className={`border px-3 py-2 ${paymentMethod === "MPESA_C2B" ? "border-green-600 font-bold" : ""}`}
+              >
+                M-Pesa Paybill
+              </button>
+              <button
+                type="button"
                 disabled
                 className="border px-3 py-2 text-gray-400 cursor-not-allowed"
               >
@@ -527,6 +547,21 @@ const Checkout: React.FC = () => {
         <div className="border p-4 space-y-4">
           <h2 className="text-lg font-semibold">Complete Payment</h2>
           <p>Order #{createdOrderId} was created successfully.</p>
+
+          {paymentMethod === "MPESA_C2B" && (
+            <div className="border border-green-700 p-4 text-sm space-y-2">
+              <p className="font-semibold">Paybill payment instructions</p>
+              {c2bInstructions ? (
+                <>
+                  <p>Paybill Number: <strong>{c2bInstructions.paybillNumber}</strong></p>
+                  <p>Account Number: <strong>{c2bInstructions.accountReference}</strong></p>
+                  <p>Amount: <strong>KSh {c2bInstructions.amount.toLocaleString()}</strong></p>
+                </>
+              ) : (
+                <p>Select "Create Paybill Payment" below to generate the account reference from the backend.</p>
+              )}
+            </div>
+          )}
 
           {paymentMethod === "MPESA" && (
             <label className="block text-sm text-gray-700">
@@ -569,7 +604,11 @@ const Checkout: React.FC = () => {
             disabled={loading || paymentState === "PAYMENT_PROCESSING" || isCheckingStatus}
             className="w-full py-3 rounded-md bg-green-600 text-white disabled:bg-gray-400"
           >
-            {loading ? "Processing Payment..." : "Retry / Initiate Payment"}
+            {loading
+              ? "Processing Payment..."
+              : paymentMethod === "MPESA_C2B"
+                ? "Create Paybill Payment"
+                : "Retry / Initiate Payment"}
           </button>
         </div>
       )}

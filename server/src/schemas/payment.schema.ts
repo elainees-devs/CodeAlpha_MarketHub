@@ -58,6 +58,24 @@ export const MpesaCallbackSchema = z.object({
   }),
 });
 
+export const C2bCallbackSchema = z.object({
+  TransactionType: z.union([z.string(), z.number()]).transform((value) => String(value).trim()).refine((value) => value.length > 0),
+  TransID: z.union([z.string(), z.number()]).transform((value) => String(value).trim()).refine((value) => value.length > 0),
+  TransTime: z.union([z.string(), z.number()]).transform((value) => String(value).trim()).refine((value) => /^\d{14}$/.test(value)),
+  TransAmount: z.union([z.string(), z.number()]).transform((value) => Number(value)).refine((value) => Number.isFinite(value) && value > 0),
+  BusinessShortCode: z.union([z.string(), z.number()]).transform((value) => String(value).trim()).refine((value) => /^\d+$/.test(value)),
+  BillRefNumber: z.union([z.string(), z.number()]).transform((value) => String(value).trim()).refine((value) => value.length > 0),
+  InvoiceNumber: z.union([z.string(), z.number()]).transform((value) => String(value).trim()).optional(),
+  OrgAccountBalance: z.union([z.string(), z.number()]).transform((value) => String(value).trim()).optional(),
+  ThirdPartyTransID: z.union([z.string(), z.number()]).transform((value) => String(value).trim()).optional(),
+  MSISDN: z.union([z.string(), z.number()]).transform((value) => String(value).trim()).optional(),
+  FirstName: z.string().trim().optional(),
+  MiddleName: z.string().trim().optional(),
+  LastName: z.string().trim().optional(),
+});
+
+export type C2bCallbackInput = z.infer<typeof C2bCallbackSchema>;
+
 /**
  * Delete Payment Schema
  */
@@ -76,6 +94,9 @@ export const PaymentResponseSchema = z.object({
   amount: z.number().positive(),
   status: z.enum(PAYMENT_STATUS),
   transaction_ref: z.string(),
+  c2b_payment_reference: z.string().optional(),
+  c2b_paybill_number: z.string().optional(),
+  c2b_amount: z.number().positive().optional(),
   attempt_count: z.number().int(),
   created_at: z.coerce.date(),
 });

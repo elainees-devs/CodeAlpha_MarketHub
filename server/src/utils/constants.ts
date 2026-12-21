@@ -135,6 +135,7 @@ export type PaymentStatus = (typeof PAYMENT_STATUS)[number];
  */
 export const PAYMENT_PROVIDERS = [
   "MPESA",
+  "MPESA_C2B",
   "STRIPE",
   "PAYPAL",
   "COD",

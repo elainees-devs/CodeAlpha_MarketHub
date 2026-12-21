@@ -18,6 +18,7 @@ enum order_status {
 enum payment_provider {
   STRIPE
   MPESA
+  MPESA_C2B
   PAYPAL
   COD
 }
@@ -353,6 +354,7 @@ model payments {
   merchant_request_id          String?
   checkout_request_id          String?          @unique
   provider_reference           String?          @unique
+  c2b_payment_reference        String?          @unique
   failure_reason               String?
   attempt_count                Int              @default(1)
   created_at                   DateTime         @default(now())
@@ -374,6 +376,7 @@ model payments {
   @@index([status])
   @@index([checkout_request_id])
   @@index([provider_reference])
+  @@index([c2b_payment_reference])
 }
 
 model MpesaCallbackEvent {

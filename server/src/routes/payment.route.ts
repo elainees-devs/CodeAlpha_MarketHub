@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { paymentController } from "../controllers";
-import { validate, authenticateMiddleware, requirePermission } from "../middlewares";
+import { validate, authenticateMiddleware, requirePermission, requireRole } from "../middlewares";
 import {
   CreatePaymentSchema,
   UpdatePaymentSchema,
@@ -11,6 +11,23 @@ const router = Router();
 router.post(
   "/callback/mpesa",
   (req, res, next) => paymentController.handleMpesaCallback(req, res, next)
+);
+
+router.post(
+  "/callback/mpesa/c2b/validation",
+  (req, res, next) => paymentController.handleC2bValidation(req, res, next)
+);
+
+router.post(
+  "/callback/mpesa/c2b/confirmation",
+  (req, res, next) => paymentController.handleC2bConfirmation(req, res, next)
+);
+
+router.post(
+  "/c2b/register-url",
+  authenticateMiddleware,
+  requireRole(["ADMIN"]),
+  (req, res, next) => paymentController.registerC2bUrls(req, res, next)
 );
 
 // =====================================================
