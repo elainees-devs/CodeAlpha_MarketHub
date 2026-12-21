@@ -1,6 +1,6 @@
 import { apiClient } from "./apiClient";
 
-export type PaymentMethod = "MPESA" | "STRIPE" | "COD";
+export type PaymentMethod = "MPESA" | "COD";
 
 export type PaymentStatus =
   | "PENDING"
@@ -15,6 +15,7 @@ export type PaymentStatus =
 export type Payment = {
   id: number;
   order_id: number;
+  customer_id?: number;
   provider: PaymentMethod;
   amount: number;
   status: PaymentStatus;
@@ -23,37 +24,24 @@ export type Payment = {
   created_at: string;
 };
 
-type CreatePaymentPayload = {
-  provider: Exclude<PaymentMethod, "COD">;
-  phone?: string;
-};
-
-type CreatePaymentOptions = {
-  idempotencyKey?: string;
-};
-
 class PaymentApi {
   async createPayment(
     orderId: number,
-    payload: CreatePaymentPayload,
-    options?: CreatePaymentOptions,
+    data: { provider: PaymentMethod; phone: string },
+    options?: { idempotencyKey?: string },
   ): Promise<Payment> {
-    const response = await apiClient.post(`/payments/order/${orderId}`, payload, {
+    const response = await apiClient.post(`/payments/order/${orderId}`, data, {
       headers: options?.idempotencyKey
         ? { "Idempotency-Key": options.idempotencyKey }
         : undefined,
     });
-    return response.data.data;
-  }
 
-  async getPaymentStatus(paymentId: number): Promise<Payment> {
-    const response = await apiClient.get(`/payments/${paymentId}`);
     return response.data.data;
   }
 
   async getPaymentStatusForOrder(orderId: number): Promise<Payment | null> {
     const response = await apiClient.get(`/payments/order/${orderId}/status`);
-    return response.data.data;
+    return response.data.data ?? null;
   }
 }
 

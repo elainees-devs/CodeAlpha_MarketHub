@@ -1,14 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useDispatch, useSelector } from "react-redux";
 import { clearCart } from "../features/cart/cartSlice";
-import type { RootState } from "../app/store";
+import { useAppDispatch, useAppSelector } from "../app/hooks";
+
 import { orderApi, type CheckoutPricing } from "../services/orderService";
 import ShipmentForm from "../components/checkout/ShipmentForm";
 import BackButton from "../components/shared/BackButton";
 import PlaceOrderButton from "../components/checkout/PlaceOrderButton";
 import type { ShipmentFormData } from "../features/shipment/types";
-import { paymentApi, type PaymentMethod } from "../services/paymentService";
+import { paymentApi, type PaymentMethod } from "../services";
 
 
 type Step = "review" | "details" | "confirm" | "payment";
@@ -59,8 +59,8 @@ const clearPersistedSession = () => {
 
 const Checkout: React.FC = () => {
   const navigate = useNavigate();
-  const dispatch = useDispatch();
-  const cart = useSelector((state: RootState) => state.cart.items);
+  const dispatch = useAppDispatch();
+  const cart = useAppSelector((state) => state.cart.items);
 
   const [initialPersistedSession] = useState(readPersistedSession);
   const [loading, setLoading] = useState(false);
