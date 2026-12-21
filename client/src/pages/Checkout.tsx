@@ -9,6 +9,11 @@ import BackButton from "../components/shared/BackButton";
 import PlaceOrderButton from "../components/checkout/PlaceOrderButton";
 import type { ShipmentFormData } from "../features/shipment/types";
 import { paymentApi, type PaymentMethod } from "../services";
+import {
+  paymentStatusToCheckoutState,
+  shouldKeepPolling,
+  type CheckoutPaymentStatus,
+} from "../utils/checkoutPayment";
 
 
 type Step = "review" | "details" | "confirm" | "payment";
@@ -90,7 +95,7 @@ const Checkout: React.FC = () => {
   const paymentIdempotencyKeyRef = useRef<string | null>(initialPersistedSession?.paymentKey ?? null);
 
   const canAutoPoll = useMemo(() => {
-    return autoPollCount < MAX_AUTO_POLL_ATTEMPTS && paymentState !== "PAYMENT_SUCCESS";
+    return shouldKeepPolling(paymentState, autoPollCount, MAX_AUTO_POLL_ATTEMPTS);
   }, [autoPollCount, paymentState]);
 
   const persistSession = useCallback((overrides?: Partial<PersistedPaymentSession>) => {
@@ -125,6 +130,14 @@ const Checkout: React.FC = () => {
         return;
       }
 
+      if (payment.provider === "MPESA_C2B" && payment.c2b_payment_reference) {
+        setC2bInstructions({
+          paybillNumber: payment.c2b_paybill_number ?? "",
+          accountReference: payment.c2b_payment_reference,
+          amount: payment.c2b_amount ?? payment.amount,
+        });
+      }
+
       if (payment.status === "SUCCESS" || payment.status === "COMPLETED") {
         setPaymentState("PAYMENT_SUCCESS");
         clearPersistedSession();
@@ -135,15 +148,15 @@ const Checkout: React.FC = () => {
         return;
       }
 
-      if (payment.status === "UNKNOWN") {
-        setPaymentState("PAYMENT_UNKNOWN");
+      const nextState = paymentStatusToCheckoutState(payment.status as CheckoutPaymentStatus);
+      setPaymentState(nextState);
+      if (nextState === "PAYMENT_UNKNOWN") {
         setPaymentError("We are verifying your payment. Please do not initiate another payment.");
-      } else if (payment.status === "FAILED" || payment.status === "CANCELLED") {
-        setPaymentState("PAYMENT_FAILED");
+      } else if (nextState === "PAYMENT_FAILED") {
         setPaymentError("The payment was not completed. You can retry without placing a duplicate order.");
         paymentIdempotencyKeyRef.current = null;
       } else {
-        setPaymentState("PAYMENT_PENDING");
+        setPaymentError(null);
       }
 
       if (countAsAutoPoll) {
@@ -556,6 +569,18 @@ const Checkout: React.FC = () => {
                   <p>Paybill Number: <strong>{c2bInstructions.paybillNumber}</strong></p>
                   <p>Account Number: <strong>{c2bInstructions.accountReference}</strong></p>
                   <p>Amount: <strong>KSh {c2bInstructions.amount.toLocaleString()}</strong></p>
+                  <ol className="list-decimal pl-5 space-y-1">
+                    <li>Open M-Pesa.</li>
+                    <li>Select Lipa na M-Pesa.</li>
+                    <li>Select Pay Bill.</li>
+                    <li>Enter the MarketHub Paybill number above.</li>
+                    <li>Enter the account/reference number above.</li>
+                    <li>Enter the exact order amount above.</li>
+                    <li>Enter your M-Pesa PIN and confirm.</li>
+                  </ol>
+                  <p className="font-medium">
+                    Your payment will be confirmed automatically once Safaricom notifies MarketHub.
+                  </p>
                 </>
               ) : (
                 <p>Select "Create Paybill Payment" below to generate the account reference from the backend.</p>
@@ -577,7 +602,10 @@ const Checkout: React.FC = () => {
           )}
 
           {paymentError && <p className="text-red-600">{paymentError}</p>}
-          {paymentState === "PAYMENT_PENDING" && (
+          {paymentState === "PAYMENT_PENDING" && paymentMethod === "MPESA_C2B" && (
+            <p className="text-amber-700">Payment pending. Waiting for confirmation from Safaricom.</p>
+          )}
+          {paymentState === "PAYMENT_PENDING" && paymentMethod !== "MPESA_C2B" && (
             <p className="text-amber-700">Waiting for a payment provider response.</p>
           )}
           {paymentState === "PAYMENT_UNKNOWN" && (
@@ -601,7 +629,13 @@ const Checkout: React.FC = () => {
           <button
             type="button"
             onClick={handlePayment}
-            disabled={loading || paymentState === "PAYMENT_PROCESSING" || isCheckingStatus}
+            disabled={
+              loading
+              || paymentState === "PAYMENT_PROCESSING"
+              || isCheckingStatus
+              || (paymentMethod === "MPESA_C2B" && Boolean(c2bInstructions))
+              || (paymentState === "PAYMENT_UNKNOWN" && paymentMethod === "MPESA_C2B")
+            }
             className="w-full py-3 rounded-md bg-green-600 text-white disabled:bg-gray-400"
           >
             {loading
