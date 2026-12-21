@@ -4,6 +4,7 @@ import { validate, authenticateMiddleware, requirePermission, requireRole } from
 import {
   CreatePaymentSchema,
   UpdatePaymentSchema,
+  ManualC2bReconciliationSchema,
 } from "../schemas/payment.schema";
 
 const router = Router();
@@ -21,6 +22,21 @@ router.post(
 router.post(
   "/callback/mpesa/c2b/confirmation",
   (req, res, next) => paymentController.handleC2bConfirmation(req, res, next)
+);
+
+router.get(
+  "/c2b/transactions",
+  authenticateMiddleware,
+  requirePermission(["VIEW_PAYMENTS"]),
+  (req, res, next) => paymentController.listC2bTransactions(req, res, next)
+);
+
+router.post(
+  "/c2b/transactions/:transactionId/reconcile",
+  authenticateMiddleware,
+  requirePermission(["PROCESS_PAYMENT"]),
+  validate(ManualC2bReconciliationSchema),
+  (req, res, next) => paymentController.manuallyAllocateC2bTransaction(req, res, next)
 );
 
 router.post(

@@ -101,6 +101,13 @@ export const PaymentResponseSchema = z.object({
   created_at: z.coerce.date(),
 });
 
+export const ManualC2bReconciliationSchema = z.object({
+  order_id: z.number().int().positive(),
+  amount: z.number().positive(),
+  evidence: z.string().trim().min(3).max(2000),
+  reason: z.string().trim().min(3).max(1000),
+});
+
 export type Payment = z.infer<typeof PaymentSchema>;
 export type CreatePaymentInput = z.infer<typeof CreatePaymentSchema>;
 export type UpdatePaymentInput = z.infer<typeof UpdatePaymentSchema>;

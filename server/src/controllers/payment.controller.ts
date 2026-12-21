@@ -124,6 +124,35 @@ class PaymentController {
     return res.status(200).json(result);
   }
 
+  async listC2bTransactions(req: Request, res: Response, next: NextFunction) {
+    try {
+      const page = Number(req.query.page) || 1;
+      const limit = Number(req.query.limit) || 20;
+      const status = typeof req.query.status === "string" ? req.query.status : undefined;
+      const result = await paymentService.listC2bTransactions({ status, page, limit });
+      return res.status(200).json({ success: true, data: result.data, meta: result.meta });
+    } catch (error: any) {
+      return next(new ApiError(error.statusCode || 500, error.message));
+    }
+  }
+
+  async manuallyAllocateC2bTransaction(req: Request, res: Response, next: NextFunction) {
+    try {
+      const result = await paymentService.manuallyAllocateC2bTransaction({
+        transactionId: String(req.params.transactionId),
+        orderId: Number(req.body.order_id),
+        amount: Number(req.body.amount),
+        evidence: String(req.body.evidence ?? ""),
+        reason: String(req.body.reason ?? ""),
+        changedBy: (req as any).user.id,
+        sessionId: (req as any).session_id,
+      });
+      return res.status(200).json({ success: true, message: "C2B transaction reconciled successfully", data: result });
+    } catch (error: any) {
+      return next(new ApiError(error.statusCode || 400, error.message));
+    }
+  }
+
   async handleC2bConfirmation(req: Request, res: Response, _next: NextFunction) {
     const rawBody = (req as Request & { rawBody?: string }).rawBody;
     const result = await paymentService.handleC2bConfirmation(req.body, rawBody);
