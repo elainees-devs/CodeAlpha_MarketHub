@@ -1,8 +1,9 @@
 import { NextFunction, Request, Response } from "express";
-import { timingSafeEqual } from "crypto";
+import { createHmac, timingSafeEqual } from "crypto";
 import { ApiError } from "../utils/app-error";
 
 const CALLBACK_SECRET_HEADER = "x-mpesa-callback-secret";
+const CALLBACK_SIGNATURE_HEADER = "x-mpesa-signature";
 
 const normalizeIp = (ip: string): string =>
   ip.startsWith("::ffff:") ? ip.slice(7) : ip;
@@ -41,22 +42,62 @@ const secretsMatch = (provided: unknown, expected: string): boolean => {
     && timingSafeEqual(providedBytes, expectedBytes);
 };
 
+const normalizeSignature = (value: string): string => {
+  const trimmed = value.trim();
+  if (trimmed.startsWith("sha256=")) {
+    return trimmed.slice("sha256=".length).trim();
+  }
+  return trimmed;
+};
+
+const callbackSignatureMatches = (
+  providedSignature: unknown,
+  secret: string,
+  rawBody: string,
+): boolean => {
+  if (typeof providedSignature !== "string") return false;
+
+  const expected = createHmac("sha256", secret).update(rawBody).digest("hex");
+  const provided = normalizeSignature(providedSignature);
+  return secretsMatch(provided, expected);
+};
+
 export const authenticateCallback = (
   req: Request,
   _res: Response,
   next: NextFunction,
 ) => {
   const secret = process.env.MPESA_CALLBACK_SECRET?.trim();
+  const fallbackToken = process.env.MPESA_CALLBACK_TOKEN?.trim();
   const allowedIps = (process.env.MPESA_CALLBACK_ALLOWED_IPS || "")
     .split(",")
     .map((ip) => ip.trim())
     .filter(Boolean);
 
-  if (process.env.NODE_ENV === "production" && !secret && allowedIps.length === 0) {
+  if (process.env.NODE_ENV === "production" && !secret && !fallbackToken && allowedIps.length === 0) {
     return next(new ApiError(503, "M-Pesa callback authentication is not configured"));
   }
 
-  if (secret && !secretsMatch(req.get(CALLBACK_SECRET_HEADER), secret)) {
+  if (secret) {
+    const rawBody = (req as Request & { rawBody?: string }).rawBody
+      ?? JSON.stringify(req.body ?? {});
+
+    const signatureHeader = req.get(CALLBACK_SIGNATURE_HEADER);
+    const sharedSecretHeader = req.get(CALLBACK_SECRET_HEADER);
+    const hasSharedSecretHeader = typeof sharedSecretHeader === "string" && sharedSecretHeader.length > 0;
+
+    if (signatureHeader) {
+      if (!callbackSignatureMatches(signatureHeader, secret, rawBody)) {
+        return next(new ApiError(401, "Invalid M-Pesa callback authentication"));
+      }
+    } else if (hasSharedSecretHeader) {
+      if (!secretsMatch(sharedSecretHeader, secret)) {
+        return next(new ApiError(401, "Invalid M-Pesa callback authentication"));
+      }
+    } else {
+      return next(new ApiError(401, "Invalid M-Pesa callback authentication"));
+    }
+  } else if (fallbackToken && !secretsMatch(req.get(CALLBACK_SIGNATURE_HEADER), fallbackToken)) {
     return next(new ApiError(401, "Invalid M-Pesa callback authentication"));
   }
 
