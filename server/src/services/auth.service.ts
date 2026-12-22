@@ -7,6 +7,7 @@ import {
   verifyRefreshToken,
 } from "../utils";
 import bcrypt from "bcryptjs";
+import { randomUUID } from "crypto";
 import {
   RegisterInput,
   LoginInput,
@@ -96,11 +97,12 @@ class AuthService {
       email: user.email,
       roles,
     });
+    const refreshFamilyId = randomUUID();
     const refreshToken = generateRefreshToken({
       id: user.id,
       email: user.email,
       roles,
-    });
+    }, refreshFamilyId);
     const decodedRefreshToken = verifyRefreshToken(refreshToken);
 
     if (!decodedRefreshToken?.exp) {
@@ -112,6 +114,7 @@ class AuthService {
         token: hashRefreshToken(refreshToken),
         user_id: user.id,
         expires_at: new Date(decodedRefreshToken.exp * 1000),
+        family_id: refreshFamilyId,
       },
     });
 
@@ -143,11 +146,14 @@ class AuthService {
 
   const hashed = await bcrypt.hash(data.new_password, 10);
 
-  await prisma.users.update({
-    where: { id: user_id },
-    data: {
-      password_hash: hashed,
-    },
+  await prisma.$transaction(async (tx) => {
+    await tx.users.update({
+      where: { id: user_id },
+      data: {
+        password_hash: hashed,
+      },
+    });
+    await tx.refresh_tokens.deleteMany({ where: { user_id } });
   });
 }
   // =====================================================
@@ -175,17 +181,77 @@ class AuthService {
       throw new ApiError(401, "Invalid or expired refresh token");
     }
 
+    const oldHash = hashRefreshToken(refreshToken);
+    const graceMs = Math.max(
+      0,
+      Number(process.env.REFRESH_TOKEN_REPLAY_GRACE_MS ?? "30000"),
+    );
+
     return prisma.$transaction(async (tx) => {
-      const revoked = await tx.refresh_tokens.deleteMany({
-        where: {
-          token: hashRefreshToken(refreshToken),
-          user_id: payload.id,
-          expires_at: { gt: new Date() },
-        },
+      const now = new Date();
+      const existing = await tx.refresh_tokens.findUnique({
+        where: { token: oldHash },
       });
 
-      if (revoked.count !== 1) {
-        throw new ApiError(401, "Refresh token has been revoked or already used");
+      if (!existing) {
+        if (payload.familyId) {
+          await tx.refresh_tokens.updateMany({
+            where: { family_id: payload.familyId, revoked_at: null },
+            data: { revoked_at: now, reused_at: now },
+          });
+        }
+        throw new ApiError(401, "Refresh token has been revoked or reused");
+      }
+
+      if (existing.expires_at <= now) {
+        await tx.refresh_tokens.updateMany({
+          where: { family_id: existing.family_id ?? payload.familyId, revoked_at: null },
+          data: { revoked_at: now },
+        });
+        throw new ApiError(401, "Invalid or expired refresh token");
+      }
+
+      const familyId = existing.family_id ?? payload.familyId ?? randomUUID();
+
+      if (existing.revoked_at) {
+        const revokedAge = now.getTime() - existing.revoked_at.getTime();
+        if (revokedAge <= graceMs && !existing.reused_at) {
+          await tx.refresh_tokens.update({
+            where: { id: existing.id },
+            data: { reused_at: now },
+          });
+        } else {
+          await tx.refresh_tokens.updateMany({
+            where: { family_id: familyId },
+            data: { revoked_at: now, reused_at: now },
+          });
+          throw new ApiError(401, "Refresh token reuse detected");
+        }
+      } else {
+        const rotated = await tx.refresh_tokens.updateMany({
+          where: {
+            id: existing.id,
+            token: oldHash,
+            revoked_at: null,
+            expires_at: { gt: now },
+          },
+          data: { revoked_at: now },
+        });
+        if (rotated.count !== 1) {
+          const concurrent = await tx.refresh_tokens.findUnique({
+            where: { id: existing.id },
+          });
+          const concurrentAge = concurrent?.revoked_at
+            ? now.getTime() - concurrent.revoked_at.getTime()
+            : Number.POSITIVE_INFINITY;
+          if (!concurrent?.revoked_at || concurrentAge > graceMs) {
+            throw new ApiError(401, "Refresh token is already being used");
+          }
+          await tx.refresh_tokens.update({
+            where: { id: existing.id },
+            data: { reused_at: now },
+          });
+        }
       }
 
       const user = await tx.users.findUnique({
@@ -193,6 +259,10 @@ class AuthService {
         include: this.userInclude,
       });
       if (!user || user.deleted_at !== null) {
+        await tx.refresh_tokens.updateMany({
+          where: { family_id: familyId },
+          data: { revoked_at: now, reused_at: now },
+        });
         throw new ApiError(401, "User is no longer active");
       }
 
@@ -206,19 +276,25 @@ class AuthService {
         id: user.id,
         email: user.email,
         roles: userResponse.roles,
-      });
+      }, familyId);
       const decodedRefreshToken = verifyRefreshToken(nextRefreshToken);
 
       if (!decodedRefreshToken?.exp) {
         throw new ApiError(500, "Unable to create refresh token");
       }
 
+      const replacementHash = hashRefreshToken(nextRefreshToken);
       await tx.refresh_tokens.create({
         data: {
-          token: hashRefreshToken(nextRefreshToken),
+          token: replacementHash,
           user_id: user.id,
           expires_at: new Date(decodedRefreshToken.exp * 1000),
+          family_id: familyId,
         },
+      });
+      await tx.refresh_tokens.update({
+        where: { id: existing.id },
+        data: { replaced_by_hash: replacementHash },
       });
 
       return {

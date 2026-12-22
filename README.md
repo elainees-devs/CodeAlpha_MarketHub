@@ -169,6 +169,7 @@ JWT_SECRET=your_access_token_secret
 REFRESH_TOKEN_SECRET=your_distinct_refresh_token_secret
 JWT_EXPIRES_IN=1h
 REFRESH_TOKEN_EXPIRES_IN=7d
+REFRESH_TOKEN_REPLAY_GRACE_MS=30000
 PORT=5000
 ```
 

@@ -93,8 +93,15 @@ model refresh_tokens {
   user_id Int
   user    users  @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
-  expires_at DateTime
-  created_at DateTime @default(now())
+  expires_at       DateTime
+  created_at       DateTime  @default(now())
+  family_id        String?
+  revoked_at       DateTime?
+  replaced_by_hash String?
+  reused_at        DateTime?
+
+  @@index([family_id])
+  @@index([user_id, revoked_at])
 }
 
 model roles {

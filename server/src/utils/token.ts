@@ -7,6 +7,7 @@ export interface JwtPayload extends JwtStdPayload {
   roles?: string[];
   typ?: "access" | "refresh";
   jti?: string;
+  familyId?: string;
 }
 
 const JWT_ISSUER = "codealpha-markethub";
@@ -37,6 +38,7 @@ const signToken = (
     {
       typ: type,
       jti: generateTokenId(),
+      familyId: type === "refresh" ? payload.familyId : undefined,
       id: payload.id,
       email: payload.email,
       roles: payload.roles,
@@ -74,8 +76,10 @@ const verifyTypedToken = (
 export const generateToken = (payload: JwtPayload): string =>
   signToken(payload, "access");
 
-export const generateRefreshToken = (payload: JwtPayload): string =>
-  signToken(payload, "refresh");
+export const generateRefreshToken = (
+  payload: JwtPayload,
+  familyId?: string,
+): string => signToken({ ...payload, familyId }, "refresh");
 
 export const verifyToken = (token: string): JwtPayload | null =>
   verifyTypedToken(token, "access");

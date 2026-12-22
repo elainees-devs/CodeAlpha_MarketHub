@@ -92,10 +92,14 @@ apiClient.interceptors.response.use(
 
         return apiClient(originalRequest);
       } catch (err) {
-        localStorage.removeItem("access_token");
-        localStorage.removeItem("refresh_token");
+        const refreshError = err as AxiosError;
+        const refreshRejected = refreshError.response?.status === 401;
 
-        window.location.href = "/login";
+        if (refreshRejected) {
+          localStorage.removeItem("access_token");
+          localStorage.removeItem("refresh_token");
+          window.location.href = "/login";
+        }
 
         return Promise.reject(err);
       }
