@@ -494,13 +494,14 @@ class PaymentService {
         OR: [
           {
             status: { in: [payment_status.PROCESSING, payment_status.UNKNOWN] },
+            checkout_request_id: { not: null },
             OR: [
               { next_reconciliation_at: null },
               { next_reconciliation_at: { lte: new Date() } },
             ],
           },
           {
-            status: payment_status.PENDING,
+            status: { in: [payment_status.PENDING, payment_status.UNKNOWN] },
             checkout_request_id: null,
             merchant_request_id: null,
             created_at: { lte: abandonedCutoff },
@@ -512,7 +513,11 @@ class PaymentService {
     });
 
     for (const payment of due) {
-      if (payment.status === payment_status.PENDING) {
+      if (
+        (payment.status === payment_status.PENDING || payment.status === payment_status.UNKNOWN) &&
+        !payment.checkout_request_id &&
+        !payment.merchant_request_id
+      ) {
         await this.recoverAbandonedPendingPayment(payment.id);
         continue;
       }
@@ -533,7 +538,10 @@ class PaymentService {
 
       if (!current) return null;
       if (current.provider !== payment_provider.MPESA) return null;
-      if (current.status !== payment_status.PENDING) return null;
+      if (
+        current.status !== payment_status.PENDING &&
+        current.status !== payment_status.UNKNOWN
+      ) return null;
       if (current.checkout_request_id || current.merchant_request_id) return null;
 
       const ageMs = Date.now() - current.created_at.getTime();
@@ -545,7 +553,7 @@ class PaymentService {
           status: payment_status.UNKNOWN,
           last_reconciliation_at: new Date(),
           next_reconciliation_at: new Date(Date.now() + 5 * 60 * 1000),
-          reconciliation_reason: "Recovering abandoned pending M-Pesa initiation",
+          reconciliation_reason: "Recovering abandoned M-Pesa initiation",
         },
       });
 

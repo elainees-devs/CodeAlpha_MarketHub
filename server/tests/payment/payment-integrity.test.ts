@@ -170,7 +170,7 @@ describe("Payment integrity Task 2", () => {
       where: { id: 501 },
       data: expect.objectContaining({
         status: "UNKNOWN",
-        reconciliation_reason: "Recovering abandoned pending M-Pesa initiation",
+        reconciliation_reason: "Recovering abandoned M-Pesa initiation",
       }),
     }));
     expect(mockPrisma.payments.update).toHaveBeenCalledWith(expect.objectContaining({
@@ -227,6 +227,77 @@ describe("Payment integrity Task 2", () => {
       }),
     }));
     expect(mockAxios.post).not.toHaveBeenCalled();
+  });
+
+  it("recovers ambiguous UNKNOWN MPESA attempts without checkout IDs via fresh STK initiation", async () => {
+    process.env.MPESA_CONSUMER_KEY = "test";
+    process.env.MPESA_CONSUMER_SECRET = "test";
+    process.env.MPESA_SHORTCODE = "174379";
+    process.env.MPESA_PASSKEY = "test";
+    process.env.MPESA_CALLBACK_URL = "https://example.test/callback";
+
+    mockPrisma.payments.findMany.mockResolvedValue([
+      {
+        id: 503,
+        order_id: 603,
+        status: "UNKNOWN",
+        provider: "MPESA",
+        checkout_request_id: null,
+        merchant_request_id: null,
+        transaction_ref: "pending-ref-503",
+        created_at: new Date(Date.now() - 10 * 60 * 1000),
+      },
+    ]);
+
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      payments: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 503,
+          provider: "MPESA",
+          status: "UNKNOWN",
+          checkout_request_id: null,
+          merchant_request_id: null,
+          created_at: new Date(Date.now() - 10 * 60 * 1000),
+          amount: { toString: () => "250.00" },
+          orders: { phone: "0712345678" },
+        }),
+        update: jest.fn().mockResolvedValue({ id: 503 }),
+      },
+    };
+
+    mockPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<void>) => callback(tx));
+    mockAxios.get.mockResolvedValue({ data: { access_token: "token" } });
+    mockAxios.post.mockResolvedValue({
+      data: {
+        MerchantRequestID: "merchant-503",
+        CheckoutRequestID: "checkout-503",
+      },
+    });
+    mockPrisma.payments.update.mockResolvedValue({ id: 503, status: "PROCESSING" });
+
+    await expect(paymentService.reconcileUnresolvedPayments()).resolves.toBe(1);
+
+    expect(tx.payments.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 503 },
+      data: expect.objectContaining({
+        status: "UNKNOWN",
+        reconciliation_reason: "Recovering abandoned M-Pesa initiation",
+      }),
+    }));
+    expect(mockPrisma.payments.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 503 },
+      data: expect.objectContaining({
+        status: "PROCESSING",
+        checkout_request_id: "checkout-503",
+        merchant_request_id: "merchant-503",
+      }),
+    }));
+    expect(mockAxios.post).toHaveBeenCalledWith(
+      expect.stringContaining("/mpesa/stkpush/v1/processrequest"),
+      expect.any(Object),
+      expect.any(Object),
+    );
   });
 
   it("rejects SUCCESS in generic payment updates", () => {
