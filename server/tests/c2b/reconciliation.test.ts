@@ -168,6 +168,10 @@ describe("C2B reconciliation", () => {
       status: "PROCESSING",
     };
 
+    const txPaymentsUpdate = jest.fn().mockResolvedValue({ ...payment, status: "SUCCESS", provider_reference: "TX-UNKNOWN-1" });
+    const txOrdersUpdate = jest.fn().mockResolvedValue({ id: 41, status: "CONFIRMED" });
+    const txReconciliationCreate = jest.fn().mockResolvedValue({ id: 1 });
+
     mockPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<void>) => {
       const tx = {
         c2bTransaction: {
@@ -180,15 +184,20 @@ describe("C2B reconciliation", () => {
             .mockResolvedValueOnce(null)
             .mockResolvedValueOnce(payment),
           findUnique: jest.fn().mockResolvedValue(payment),
-          update: jest.fn().mockResolvedValue({ ...payment, status: "SUCCESS", provider_reference: "TX-UNKNOWN-1" }),
+          update: txPaymentsUpdate,
         },
         orders: {
           findUnique: jest.fn().mockResolvedValue({ id: 41, total: { toString: () => "1250.00" }, user_id: 7 }),
-          update: jest.fn().mockResolvedValue({ id: 41, status: "CONFIRMED" }),
+          update: txOrdersUpdate,
         },
-        c2bReconciliationAttempt: { create: jest.fn().mockResolvedValue({ id: 1 }) },
+        c2bReconciliationAttempt: { create: txReconciliationCreate },
       };
       await callback(tx);
+    });
+
+    mockPrisma.c2bTransaction.findFirst.mockResolvedValue({
+      transaction_id: "TX-UNKNOWN-1",
+      reconciliationAttempts: [{ outcome: "PROCESSED" }],
     });
 
     await expect(paymentService.manuallyAllocateC2bTransaction({
@@ -198,7 +207,95 @@ describe("C2B reconciliation", () => {
       evidence: "Bank settlement and original Safaricom confirmation",
       reason: "Verified unmatched C2B settlement for the selected order",
       changedBy: 7,
-    })).resolves.toBeUndefined();
+    })).resolves.toMatchObject({ transaction_id: "TX-UNKNOWN-1" });
+
+    expect(txPaymentsUpdate).toHaveBeenCalledWith({
+      where: { id: payment.id },
+      data: expect.objectContaining({
+        status: "SUCCESS",
+        provider_reference: "TX-UNKNOWN-1",
+        transaction_ref: "TX-UNKNOWN-1",
+        reconciliation_reason: "Verified unmatched C2B settlement for the selected order",
+      }),
+    });
+    expect(txOrdersUpdate).toHaveBeenCalledWith({
+      where: { id: 41 },
+      data: { status: "CONFIRMED" },
+    });
+    expect(txReconciliationCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        c2b_transaction_id: 1,
+        payment_id: 12,
+        order_id: 41,
+        outcome: "PROCESSED",
+        attempted_by: 7,
+      }),
+    });
+    expect(txReconciliationCreate.mock.calls[0][0].data.evidence).toContain("Original transaction snapshot");
+  });
+
+  it("records IDEMPOTENT_REPLAY when reconciliation is replayed for an already allocated transaction", async () => {
+    const txPaymentsUpdate = jest.fn();
+    const txOrdersUpdate = jest.fn();
+    const txReconciliationCreate = jest.fn().mockResolvedValue({ id: 99 });
+
+    mockPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<void>) => {
+      const tx = {
+        c2bTransaction: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: 5,
+            transaction_id: "TX-REPLAY-1",
+            transaction_amount: { toString: () => "980.00" },
+            bill_reference: "MH000052H1J2K3L4",
+            processing_status: "FAILED",
+          }),
+        },
+        $queryRaw: jest.fn().mockResolvedValue([]),
+        payments: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: 44,
+            order_id: 52,
+            provider: "MPESA_C2B",
+            provider_reference: "TX-REPLAY-1",
+            status: "SUCCESS",
+          }),
+          findUnique: jest.fn(),
+          update: txPaymentsUpdate,
+        },
+        orders: {
+          findUnique: jest.fn().mockResolvedValue({ id: 52, total: { toString: () => "980.00" }, user_id: 11 }),
+          update: txOrdersUpdate,
+        },
+        c2bReconciliationAttempt: { create: txReconciliationCreate },
+      };
+      await callback(tx);
+    });
+
+    mockPrisma.c2bTransaction.findFirst.mockResolvedValue({
+      transaction_id: "TX-REPLAY-1",
+      reconciliationAttempts: [{ outcome: "IDEMPOTENT_REPLAY" }],
+    });
+
+    await expect(paymentService.manuallyAllocateC2bTransaction({
+      transactionId: "TX-REPLAY-1",
+      orderId: 52,
+      amount: 980,
+      evidence: "Replay request with identical transaction details",
+      reason: "Safe replay handling after prior successful allocation",
+      changedBy: 11,
+    })).resolves.toMatchObject({ transaction_id: "TX-REPLAY-1" });
+
+    expect(txReconciliationCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        c2b_transaction_id: 5,
+        payment_id: 44,
+        order_id: 52,
+        outcome: "IDEMPOTENT_REPLAY",
+        attempted_by: 11,
+      }),
+    });
+    expect(txPaymentsUpdate).not.toHaveBeenCalled();
+    expect(txOrdersUpdate).not.toHaveBeenCalled();
   });
 
   it("rejects reconciliation when amount does not match the order", async () => {
