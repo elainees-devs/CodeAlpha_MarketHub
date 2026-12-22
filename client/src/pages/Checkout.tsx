@@ -395,6 +395,8 @@ const Checkout: React.FC = () => {
       if (isAmbiguousNetworkError) {
         setPaymentState("PAYMENT_UNKNOWN");
         setPaymentError("We are verifying your payment. Please do not initiate another payment.");
+        // Preserve the original payment key so retry/polling reuses the same attempt.
+        persistSession({ paymentPhone: normalizedPaymentPhone, pollAttempts: 0 });
         persistSession({ paymentPhone: normalizedPaymentPhone, pollAttempts: 0 });
       } else {
         setPaymentState("PAYMENT_FAILED");
