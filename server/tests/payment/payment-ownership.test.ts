@@ -1,3 +1,5 @@
+export {};
+
 jest.mock("axios", () => ({
   __esModule: true,
   default: {
@@ -20,7 +22,9 @@ jest.mock("../../src/utils", () => {
   };
 
   class ApiError extends Error {
-    constructor(statusCode, message) {
+    statusCode: number;
+
+    constructor(statusCode: number, message: string) {
       super(message);
       this.statusCode = statusCode;
     }

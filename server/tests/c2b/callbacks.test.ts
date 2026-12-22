@@ -6,6 +6,8 @@ jest.mock("../../src/utils", () => {
     c2bTransaction: {
       upsert: jest.fn().mockResolvedValue({ id: 1 }),
       create: jest.fn().mockResolvedValue({ id: 1 }),
+      findUnique: jest.fn(),
+      findFirst: jest.fn(),
     },
     c2bTransactions: {
       upsert: jest.fn().mockResolvedValue({ id: 1 }),
@@ -225,6 +227,7 @@ describe("C2B callback endpoints", () => {
         },
         c2bTransaction: {
           upsert: jest.fn().mockResolvedValue({ id: 1 }),
+          create: jest.fn().mockResolvedValue({ id: 1 }),
         },
         orders: {
           update: jest.fn().mockResolvedValue({ id: 41, status: "CONFIRMED" }),
@@ -244,6 +247,7 @@ describe("C2B callback endpoints", () => {
       const tx = {
         c2bTransaction: {
           upsert: jest.fn().mockResolvedValue({ id: 1 }),
+          create: jest.fn().mockResolvedValue({ id: 1 }),
         },
         $queryRaw: jest.fn().mockResolvedValue([]),
         $executeRaw: jest.fn().mockResolvedValue(1),
@@ -274,6 +278,7 @@ describe("C2B callback endpoints", () => {
       const tx = {
         c2bTransaction: {
           upsert: jest.fn().mockResolvedValue({ id: 1 }),
+          create: jest.fn().mockResolvedValue({ id: 1 }),
         },
         $queryRaw: jest.fn().mockResolvedValue([]),
         $executeRaw: jest.fn().mockResolvedValue(1),

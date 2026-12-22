@@ -3,7 +3,13 @@ jest.mock("../../src/utils", () => {
     $queryRaw: jest.fn().mockResolvedValue([]),
     $executeRaw: jest.fn().mockResolvedValue(1),
     $transaction: jest.fn(),
-    c2bTransaction: { upsert: jest.fn(), findMany: jest.fn(), count: jest.fn(), findUnique: jest.fn() },
+    c2bTransaction: {
+      upsert: jest.fn(),
+      create: jest.fn().mockResolvedValue({ id: 1 }),
+      findMany: jest.fn(),
+      count: jest.fn(),
+      findUnique: jest.fn(),
+    },
     payments: { findFirst: jest.fn(), findUnique: jest.fn(), update: jest.fn() },
     orders: { findUnique: jest.fn(), update: jest.fn() },
   };
@@ -73,7 +79,10 @@ describe("C2B integration scenarios", () => {
     mockPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<void>) => {
       const payment = makePayment();
       const tx = {
-        c2bTransaction: { upsert: jest.fn().mockResolvedValue({ id: 1 }) },
+        c2bTransaction: {
+          upsert: jest.fn().mockResolvedValue({ id: 1 }),
+          create: jest.fn().mockResolvedValue({ id: 1 }),
+        },
         $queryRaw: jest.fn().mockResolvedValue([]),
         $executeRaw: jest.fn().mockResolvedValue(1),
         payments: {
@@ -98,7 +107,10 @@ describe("C2B integration scenarios", () => {
   it("rejects duplicate TransID", async () => {
     mockPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<void>) => {
       const tx = {
-        c2bTransaction: { upsert: jest.fn().mockResolvedValue({ id: 1 }) },
+        c2bTransaction: {
+          upsert: jest.fn().mockResolvedValue({ id: 1 }),
+          create: jest.fn().mockResolvedValue({ id: 1 }),
+        },
         $queryRaw: jest.fn().mockResolvedValue([]),
         $executeRaw: jest.fn().mockResolvedValue(1),
         payments: {
@@ -120,7 +132,10 @@ describe("C2B integration scenarios", () => {
   it("rejects unknown BillRefNumber", async () => {
     mockPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<void>) => {
       const tx = {
-        c2bTransaction: { upsert: jest.fn().mockResolvedValue({ id: 1 }) },
+        c2bTransaction: {
+          upsert: jest.fn().mockResolvedValue({ id: 1 }),
+          create: jest.fn().mockResolvedValue({ id: 1 }),
+        },
         $queryRaw: jest.fn().mockResolvedValue([]),
         $executeRaw: jest.fn().mockResolvedValue(1),
         payments: { findFirst: jest.fn().mockResolvedValue(null), findUnique: jest.fn(), update: jest.fn() },
@@ -139,7 +154,10 @@ describe("C2B integration scenarios", () => {
     const payment = makePayment();
     mockPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<void>) => {
       const tx = {
-        c2bTransaction: { upsert: jest.fn().mockResolvedValue({ id: 1 }) },
+        c2bTransaction: {
+          upsert: jest.fn().mockResolvedValue({ id: 1 }),
+          create: jest.fn().mockResolvedValue({ id: 1 }),
+        },
         $queryRaw: jest.fn().mockResolvedValue([]),
         $executeRaw: jest.fn().mockResolvedValue(1),
         payments: {
@@ -165,7 +183,10 @@ describe("C2B integration scenarios", () => {
     const successful = makePayment("SUCCESS", "C2BOTHER001");
     mockPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<void>) => {
       await callback({
-        c2bTransaction: { upsert: jest.fn().mockResolvedValue({ id: 1 }) },
+        c2bTransaction: {
+          upsert: jest.fn().mockResolvedValue({ id: 1 }),
+          create: jest.fn().mockResolvedValue({ id: 1 }),
+        },
         $queryRaw: jest.fn().mockResolvedValue([]),
         $executeRaw: jest.fn().mockResolvedValue(1),
         payments: {
@@ -188,7 +209,10 @@ describe("C2B integration scenarios", () => {
     mockPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<void>) => {
       concurrentCalls += 1;
       await callback({
-        c2bTransaction: { upsert: jest.fn().mockResolvedValue({ id: 1 }) },
+        c2bTransaction: {
+          upsert: jest.fn().mockResolvedValue({ id: 1 }),
+          create: jest.fn().mockResolvedValue({ id: 1 }),
+        },
         $queryRaw: jest.fn().mockResolvedValue([]),
         $executeRaw: jest.fn().mockResolvedValue(1),
         payments: {

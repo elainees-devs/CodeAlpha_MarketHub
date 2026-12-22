@@ -101,7 +101,7 @@ class CartItemController {
         data: item,
       });
     } catch (error: any) {
-      return next(new ApiError(404, error.message));
+      return next(error);
     }
   }
 

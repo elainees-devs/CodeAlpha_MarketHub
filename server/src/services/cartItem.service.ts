@@ -181,6 +181,17 @@ class CartItemService {
 
     const existing = await this.getOwnedCartItem(item_id, changed_by);
 
+    const product = await prisma.products.findUnique({
+      where: { id: existing.product_id },
+      select: { id: true, name: true, stock: true, deleted_at: true },
+    });
+    if (!product || product.deleted_at) {
+      throw new ApiError(404, "Product not found");
+    }
+    if (data.quantity > product.stock) {
+      throw new ApiError(400, `Stock limit exceeded for ${product.name}`);
+    }
+
     const updated = await prisma.cart_items.update({
       where: { id: item_id },
       data: {

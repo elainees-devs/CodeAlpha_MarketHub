@@ -1,3 +1,5 @@
+export {};
+
 jest.mock("../../src/utils", () => {
   const mockPrisma = {
     carts: {
@@ -18,7 +20,9 @@ jest.mock("../../src/utils", () => {
   };
 
   class ApiError extends Error {
-    constructor(statusCode, message) {
+    statusCode: number;
+
+    constructor(statusCode: number, message: string) {
       super(message);
       this.statusCode = statusCode;
     }
@@ -118,5 +122,28 @@ describe("Cart item ownership authorization", () => {
         product_id: 10,
       },
     });
+  });
+
+  it("rejects updateQuantity when requested quantity exceeds product stock", async () => {
+    mockPrisma.cart_items.findUnique.mockResolvedValue({
+      id: 14,
+      cart_id: 70,
+      product_id: 10,
+      quantity: 1,
+      created_at: new Date(),
+      deleted_at: null,
+      carts: { user_id: 7 },
+    });
+    mockPrisma.products.findUnique.mockResolvedValue({
+      id: 10,
+      name: "Limited Product",
+      stock: 2,
+      deleted_at: null,
+    });
+
+    await expect(
+      cartItemService.updateQuantity(14, { quantity: 3 }, 7),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    expect(mockPrisma.cart_items.update).not.toHaveBeenCalled();
   });
 });
