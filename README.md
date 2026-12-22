@@ -2,7 +2,7 @@
 
 MarketHub is a full-stack ecommerce platform designed for scalable online shopping experiences. It provides a modern storefront for customers and a robust backend API for managing products, orders, carts, users, and administrative operations.
 
-Built using the MERN-style ecosystem (React + Node.js + Express + PostgreSQL), the system is structured for maintainability, extensibility, and real-world production use.
+Built with React, Redux Toolkit, Node.js, Express, Prisma, and PostgreSQL, the system is structured for maintainability and production-focused payment and authentication workflows.
 
 ---
 
@@ -59,13 +59,14 @@ Each module has its own documentation:
 
 ### ⚙️ Backend Features
 
-* JWT-based authentication system
+* JWT access tokens and rotating refresh-token families
 * Role-based access control (Admin, Staff, Vendor, User)
-* Product, category, and subcategory management
-* Cart and order lifecycle management
-* Discount and promotion system
-* Audit logging for system actions
-* Shipment and payment tracking (logical implementation)
+* Product, category, subcategory, discount, and inventory management
+* Atomic cart and checkout stock validation
+* Cart, order, shipment, payment, and C2B reconciliation lifecycle management
+* M-Pesa STK Push and C2B callback handling with callback admission controls
+* Append-only C2B evidence and guarded reconciliation workflows
+* Audit logging and ownership authorization for carts and payments
 
 ---
 
@@ -127,8 +128,8 @@ server/
 ### 1. Clone Repository
 
 ```bash
-git clone <repository-url>
-cd MarketHub
+git clone https://github.com/elainees-devs/CodeAlpha_MarketHub.git
+cd CodeAlpha_MarketHub
 ```
 
 ---
@@ -155,23 +156,40 @@ npm install
 
 Both frontend and backend require environment configuration.
 
-**Frontend (.env)**
+Copy the provided placeholders and replace every secret locally:
+
+```bash
+cp client/.env.example client/.env
+cp server/.env.example server/.env
+```
+
+**Frontend (`client/.env`)**
 
 ```env
 VITE_API_URL=http://localhost:5000/api
 ```
 
-**Backend (.env)**
+**Backend (`server/.env`)**
 
 ```env
-DATABASE_URL=your_postgres_url
-JWT_SECRET=your_access_token_secret
-REFRESH_TOKEN_SECRET=your_distinct_refresh_token_secret
+DATABASE_URL=postgresql://user:password@localhost:5432/markethub
+JWT_SECRET=replace-with-a-long-random-access-secret
 JWT_EXPIRES_IN=1h
+REFRESH_TOKEN_SECRET=replace-with-a-long-random-refresh-secret
 REFRESH_TOKEN_EXPIRES_IN=7d
 REFRESH_TOKEN_REPLAY_GRACE_MS=30000
 PORT=5000
+
+MPESA_CONSUMER_KEY=replace-with-daraja-consumer-key
+MPESA_CONSUMER_SECRET=replace-with-daraja-consumer-secret
+MPESA_SHORTCODE=174379
+MPESA_PASSKEY=replace-with-daraja-passkey
+MPESA_CALLBACK_URL=https://example.com/api/payments/callback/mpesa
+MPESA_CALLBACK_SECRET=replace-with-a-random-callback-secret
+MPESA_CALLBACK_ALLOWED_IPS=
 ```
+
+Never commit real environment files. The root `.gitignore` excludes local secrets, generated output, logs, databases, uploads, IDE files, and temporary files.
 
 ---
 
@@ -214,15 +232,51 @@ Backend runs on:
 http://localhost:5000
 ```
 
+## 🧪 Testing and Verification
+
+Server build and full Jest suite:
+
+```bash
+cd server
+npm run build
+JWT_SECRET=test REFRESH_TOKEN_SECRET=refresh-test npm test -- --runInBand
+```
+
+Focused authentication refresh tests:
+
+```bash
+cd server
+JWT_SECRET=test REFRESH_TOKEN_SECRET=refresh-test npm test -- --runInBand --runTestsByPath tests/auth/token.test.ts tests/auth/refresh-rotation.test.ts
+```
+
+PostgreSQL concurrency tests require an explicit real database:
+
+```bash
+cd server
+RUN_PG_CONCURRENCY_TESTS=true JWT_SECRET=test REFRESH_TOKEN_SECRET=refresh-test npm test -- --runInBand --runTestsByPath tests/order/postgres-concurrency.test.ts
+```
+
+Frontend tests and production build:
+
+```bash
+cd client
+npm test
+npm run build
+```
+
+GitHub Actions runs server and frontend builds/tests for pushes and pull requests targeting `main` or `dev`.
+
 ---
 
 ## 🔐 Authentication Flow
 
-* Users register/login via backend API
-* JWT token stored in localStorage
-* Axios interceptor attaches token to requests
-* Protected routes block unauthenticated access
-* Role-based access controls admin/vendor features
+* Access and refresh credentials use separate secrets and JWT audiences.
+* Refresh tokens are stored as SHA-256 hashes and rotate within a tracked refresh family.
+* Reuse outside the replay grace period revokes the family; concurrent browser refreshes share one refresh operation.
+* Logout and password changes revoke refresh credentials.
+* Deleted or inactive users cannot refresh sessions.
+* Axios attaches access tokens and retries only safely refreshable `401` requests.
+* Protected routes enforce authentication and role/permission checks.
 
 ---
 
@@ -270,13 +324,13 @@ http://localhost:5000
 
 ## 🚀 Future Improvements
 
-* Payment gateway integration (Stripe / PayPal)
+* Production Stripe/PayPal payment providers
 * Real-time order updates (WebSockets)
 * Product reviews and ratings system
 * Advanced analytics dashboard (admin panel)
 * Email notifications for orders
-* Docker-based deployment setup
-* Automated testing (Jest + Supertest)
+* Docker and deployment automation
+* Live Daraja callback verification against production provider controls
 
 ---
 
@@ -286,8 +340,4 @@ Elaine
 Full-stack (MERN) Developer
 
 ---
-
-## 📄 License
-
-This project is licensed under the MIT License.
 
