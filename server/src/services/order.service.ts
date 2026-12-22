@@ -17,6 +17,19 @@ import {
 } from "../utils/checkoutPricing";
 
 class OrderService {
+  private aggregateCartItems(items: CreateOrderInput["cartItems"]): CreateOrderInput["cartItems"] {
+    const grouped = new Map<number, number>();
+
+    for (const item of items) {
+      grouped.set(item.product_id, (grouped.get(item.product_id) ?? 0) + item.quantity);
+    }
+
+    return Array.from(grouped.entries()).map(([product_id, quantity]) => ({
+      product_id,
+      quantity,
+    }));
+  }
+
   private serializePricing(pricing: CheckoutPricing) {
     return {
       subtotal: Number(pricing.subtotal),
@@ -281,14 +294,15 @@ class OrderService {
   // QUOTE CHECKOUT
   // =====================================================
   async quoteCheckout(data: CreateOrderInput) {
-    const productIds = data.cartItems.map((item) => item.product_id);
+    const aggregatedCartItems = this.aggregateCartItems(data.cartItems);
+    const productIds = aggregatedCartItems.map((item) => item.product_id);
     const products = await prisma.products.findMany({
       where: { id: { in: productIds } },
       include: { discounts: true },
     });
     const productMap = new Map(products.map((product) => [product.id, product]));
 
-    for (const item of data.cartItems) {
+    for (const item of aggregatedCartItems) {
       const product = productMap.get(item.product_id);
       if (!product) {
         throw new ApiError(404, `Product ${item.product_id} not found`);
@@ -299,7 +313,7 @@ class OrderService {
     }
 
     return this.serializePricing(
-      calculateCheckoutPricing(data.cartItems, products),
+      calculateCheckoutPricing(aggregatedCartItems, products),
     );
   }
 
@@ -309,6 +323,8 @@ class OrderService {
   async placeOrder(data: CreateOrderInput): Promise<OrderResponse> {
     try {
       return await prisma.$transaction(async (tx) => {
+        const aggregatedCartItems = this.aggregateCartItems(data.cartItems);
+
         if (data.checkout_idempotency_key && data.user_id) {
           const existing = await tx.orders.findFirst({
             where: {
@@ -320,103 +336,110 @@ class OrderService {
           if (existing) return mapOrder(existing as OrderEntity);
         }
 
-        const productIds = data.cartItems.map((item) => item.product_id);
-      const products = await tx.products.findMany({
-        where: { id: { in: productIds } },
-        include: { discounts: true },
-      });
-      const productMap = new Map(products.map((product) => [product.id, product]));
-
-      for (const item of data.cartItems) {
-        const product = productMap.get(item.product_id);
-        if (!product) {
-          throw new ApiError(404, `Product ${item.product_id} not found`);
-        }
-        if (product.stock < item.quantity) {
-          throw new ApiError(400, `Insufficient stock for ${product.name}`);
-        }
-      }
-
-      const pricing = calculateCheckoutPricing(data.cartItems, products);
-      const orderItems = data.cartItems.map((item) => ({
-        product_id: item.product_id,
-        quantity: item.quantity,
-        price: productMap.get(item.product_id)!.price,
-      }));
-
-      for (const item of data.cartItems) {
-        await tx.products.update({
-          where: { id: item.product_id },
-          data: { stock: { decrement: item.quantity } },
+        const productIds = aggregatedCartItems.map((item) => item.product_id);
+        const products = await tx.products.findMany({
+          where: { id: { in: productIds } },
+          include: { discounts: true },
         });
-      }
+        const productMap = new Map(products.map((product) => [product.id, product]));
 
-      const order = await tx.orders.create({
-        data: {
-          user_id: data.user_id ?? null,
-          checkout_idempotency_key: data.checkout_idempotency_key ?? null,
-          subtotal: pricing.subtotal,
-          discount: pricing.discount,
-          tax: pricing.tax,
-          shipping: pricing.shipping,
-          total: pricing.total,
-          status: order_status.PENDING,
-          shipping_address: data.shipping_address ?? null,
-          phone: data.phone ?? null,
-          customer_name: data.customer_name ?? null,
-          customer_email: data.customer_email ?? null,
-        },
-      });
+        for (const item of aggregatedCartItems) {
+          const product = productMap.get(item.product_id);
+          if (!product) {
+            throw new ApiError(404, `Product ${item.product_id} not found`);
+          }
+        }
 
-      await tx.order_items.createMany({
-        data: orderItems.map((item) => ({ ...item, order_id: order.id })),
-      });
+        const pricing = calculateCheckoutPricing(aggregatedCartItems, products);
+        const orderItems = aggregatedCartItems.map((item) => ({
+          product_id: item.product_id,
+          quantity: item.quantity,
+          price: productMap.get(item.product_id)!.price,
+        }));
 
-      if (data.shipping_address && data.city && data.phone) {
-        await tx.shipments.create({
+        for (const item of aggregatedCartItems) {
+          const decremented = await tx.products.updateMany({
+            where: {
+              id: item.product_id,
+              stock: { gte: item.quantity },
+            },
+            data: {
+              stock: { decrement: item.quantity },
+            },
+          });
+
+          if (decremented.count !== 1) {
+            const product = productMap.get(item.product_id);
+            throw new ApiError(400, `Insufficient stock for ${product?.name ?? `product ${item.product_id}`}`);
+          }
+        }
+
+        const order = await tx.orders.create({
           data: {
-            order_id: order.id,
-            address: data.shipping_address,
-            city: data.city,
-            phone: data.phone,
-            status: shipment_status.PENDING,
-            tracking_number: `MKT-${randomUUID().slice(0, 8).toUpperCase()}`,
+            user_id: data.user_id ?? null,
+            checkout_idempotency_key: data.checkout_idempotency_key ?? null,
+            subtotal: pricing.subtotal,
+            discount: pricing.discount,
+            tax: pricing.tax,
+            shipping: pricing.shipping,
+            total: pricing.total,
+            status: order_status.PENDING,
+            shipping_address: data.shipping_address ?? null,
+            phone: data.phone ?? null,
+            customer_name: data.customer_name ?? null,
+            customer_email: data.customer_email ?? null,
           },
         });
-      }
 
-      if (data.payment_method === "COD" && data.user_id) {
-        await tx.payments.create({
-          data: {
-            order_id: order.id,
-            customer_id: data.user_id,
-            provider: "COD",
-            amount: pricing.total,
-            currency: "KES",
-            status: "PENDING",
-            transaction_ref: `COD-${order.id}-${randomUUID()}`,
-            attempt_count: 1,
-          },
+        await tx.order_items.createMany({
+          data: orderItems.map((item) => ({ ...item, order_id: order.id })),
         });
-        await tx.orders.update({
+
+        if (data.shipping_address && data.city && data.phone) {
+          await tx.shipments.create({
+            data: {
+              order_id: order.id,
+              address: data.shipping_address,
+              city: data.city,
+              phone: data.phone,
+              status: shipment_status.PENDING,
+              tracking_number: `MKT-${randomUUID().slice(0, 8).toUpperCase()}`,
+            },
+          });
+        }
+
+        if (data.payment_method === "COD" && data.user_id) {
+          await tx.payments.create({
+            data: {
+              order_id: order.id,
+              customer_id: data.user_id,
+              provider: "COD",
+              amount: pricing.total,
+              currency: "KES",
+              status: "PENDING",
+              transaction_ref: `COD-${order.id}-${randomUUID()}`,
+              attempt_count: 1,
+            },
+          });
+          await tx.orders.update({
+            where: { id: order.id },
+            data: { status: order_status.CONFIRMED },
+          });
+        }
+
+        if (data.user_id) {
+          const cart = await tx.carts.findFirst({
+            where: { user_id: data.user_id },
+          });
+          if (cart) {
+            await tx.cart_items.deleteMany({ where: { cart_id: cart.id } });
+          }
+        }
+
+        const finalOrder = await tx.orders.findUnique({
           where: { id: order.id },
-          data: { status: order_status.CONFIRMED },
+          include: { order_items: true },
         });
-      }
-
-      if (data.user_id) {
-        const cart = await tx.carts.findFirst({
-          where: { user_id: data.user_id },
-        });
-        if (cart) {
-          await tx.cart_items.deleteMany({ where: { cart_id: cart.id } });
-        }
-      }
-
-      const finalOrder = await tx.orders.findUnique({
-        where: { id: order.id },
-        include: { order_items: true },
-      });
 
         return mapOrder(finalOrder as OrderEntity);
       });
