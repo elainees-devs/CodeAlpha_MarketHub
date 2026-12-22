@@ -3,16 +3,20 @@ jest.mock("../../src/utils", () => {
     c2bTransaction: {
       findMany: jest.fn(),
       count: jest.fn(),
-      findUnique: jest.fn(),
+      findFirst: jest.fn(),
       update: jest.fn(),
     },
     payments: {
       findFirst: jest.fn(),
+      findUnique: jest.fn(),
       update: jest.fn(),
     },
     orders: {
       findUnique: jest.fn(),
       update: jest.fn(),
+    },
+    c2bReconciliationAttempt: {
+      create: jest.fn(),
     },
     $transaction: jest.fn(),
     $queryRaw: jest.fn(),
@@ -79,11 +83,20 @@ describe("C2B reconciliation", () => {
     mockPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<void>) => {
       const tx = {
         c2bTransaction: {
-          findUnique: jest.fn().mockResolvedValue({ id: 1, transaction_id: "TX-1", provider_response: {} }),
+          findFirst: jest.fn().mockResolvedValue({
+            id: 1,
+            transaction_id: "TX-1",
+            transaction_amount: { toString: () => "1250.00" },
+            bill_reference: "MH000041A1B2C3D4",
+          }),
         },
         $queryRaw: jest.fn().mockResolvedValue([]),
         payments: { findFirst: jest.fn().mockResolvedValue({ id: 12 }) },
-        orders: { findUnique: jest.fn(), update: jest.fn() },
+        orders: {
+          findUnique: jest.fn().mockResolvedValue({ id: 41, total: { toString: () => "1250.00" }, user_id: 7 }),
+          update: jest.fn(),
+        },
+        c2bReconciliationAttempt: { create: jest.fn() },
       };
       await callback(tx);
     });
@@ -102,14 +115,20 @@ describe("C2B reconciliation", () => {
     mockPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<void>) => {
       const tx = {
         c2bTransaction: {
-          findUnique: jest.fn().mockResolvedValue({ id: 1, transaction_id: "TX-1", provider_response: {} }),
+          findFirst: jest.fn().mockResolvedValue({
+            id: 1,
+            transaction_id: "TX-1",
+            transaction_amount: { toString: () => "1250.00" },
+            bill_reference: "MH000041A1B2C3D4",
+          }),
         },
         $queryRaw: jest.fn().mockResolvedValue([]),
         payments: { findFirst: jest.fn().mockResolvedValue(null) },
         orders: {
-          findUnique: jest.fn().mockResolvedValue({ id: 41, total: { toString: () => "1250.00" } }),
+          findUnique: jest.fn().mockResolvedValue({ id: 41, total: { toString: () => "1250.00" }, user_id: 7 }),
           update: jest.fn(),
         },
+        c2bReconciliationAttempt: { create: jest.fn() },
       };
       await callback(tx);
     });

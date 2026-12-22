@@ -331,10 +331,11 @@ model orders {
 
   users users? @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
-  order_items     order_items[]
-  payments        payments[]
-  shipments       shipments[]
-  c2bTransactions C2bTransaction[]
+  order_items               order_items[]
+  payments                  payments[]
+  shipments                 shipments[]
+  c2bTransactions           C2bTransaction[]
+  c2bReconciliationAttempts C2bReconciliationAttempt[]
 
   @@unique([user_id, checkout_idempotency_key])
   @@index([user_id])
@@ -381,11 +382,12 @@ model payments {
   next_reconciliation_at       DateTime?
   reconciliation_reason        String?
 
-  orders                 orders                       @relation(fields: [order_id], references: [id], onDelete: Cascade)
-  customer               users?                       @relation(fields: [customer_id], references: [id], onDelete: Cascade)
-  mpesaCallbackEvents    MpesaCallbackEvent[]
-  reconciliationAttempts MpesaReconciliationAttempt[]
-  c2bTransactions        C2bTransaction[]
+  orders                    orders                       @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  customer                  users?                       @relation(fields: [customer_id], references: [id], onDelete: Cascade)
+  mpesaCallbackEvents       MpesaCallbackEvent[]
+  reconciliationAttempts    MpesaReconciliationAttempt[]
+  c2bTransactions           C2bTransaction[]
+  c2bReconciliationAttempts C2bReconciliationAttempt[]
 
   @@unique([customer_id, idempotency_key])
   @@index([order_id])
@@ -422,7 +424,7 @@ model C2bTransaction {
   id                    Int                    @id @default(autoincrement())
   payment_id            Int?
   order_id              Int?
-  transaction_id        String                 @unique
+  transaction_id        String
   transaction_type      c2b_transaction_type
   transaction_time      DateTime?
   transaction_amount    Decimal                @db.Decimal(10, 2)
@@ -435,14 +437,37 @@ model C2bTransaction {
   created_at            DateTime               @default(now())
   updated_at            DateTime               @updatedAt
 
-  payment payments? @relation(fields: [payment_id], references: [id], onDelete: SetNull)
-  order   orders?   @relation(fields: [order_id], references: [id], onDelete: SetNull)
+  payment                payments?                  @relation(fields: [payment_id], references: [id], onDelete: SetNull)
+  order                  orders?                    @relation(fields: [order_id], references: [id], onDelete: SetNull)
+  reconciliationAttempts C2bReconciliationAttempt[]
 
   @@index([bill_reference])
+  @@index([transaction_id])
   @@index([payment_id])
   @@index([order_id])
   @@index([processing_status])
   @@map("c2b_transactions")
+}
+
+model C2bReconciliationAttempt {
+  id                 Int      @id @default(autoincrement())
+  c2b_transaction_id Int
+  order_id           Int?
+  payment_id         Int?
+  evidence           String?
+  reason             String
+  outcome            String
+  attempted_by       Int?
+  created_at         DateTime @default(now())
+
+  c2bTransaction C2bTransaction @relation(fields: [c2b_transaction_id], references: [id], onDelete: Cascade)
+  order          orders?        @relation(fields: [order_id], references: [id], onDelete: SetNull)
+  payment        payments?      @relation(fields: [payment_id], references: [id], onDelete: SetNull)
+
+  @@index([c2b_transaction_id])
+  @@index([order_id])
+  @@index([payment_id])
+  @@map("c2b_reconciliation_attempts")
 }
 
 model MpesaReconciliationAttempt {

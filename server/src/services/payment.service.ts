@@ -35,25 +35,11 @@ class PaymentService {
     processingStatus: "RECEIVED" | "VALIDATED" | "PROCESSED" | "AMOUNT_MISMATCH" | "UNKNOWN_REFERENCE" | "DUPLICATE" | "FAILED";
     reconciliationReason?: string | null;
   }): Promise<void> {
-    await db.c2bTransaction.upsert({
-      where: { transaction_id: input.transactionId },
-      create: {
+    await db.c2bTransaction.create({
+      data: {
         payment_id: input.paymentId,
         order_id: input.orderId,
         transaction_id: input.transactionId,
-        transaction_type: c2b_transaction_type[input.transactionType],
-        transaction_time: input.transactionTime,
-        transaction_amount: input.transactionAmount,
-        business_shortcode: input.businessShortcode,
-        bill_reference: input.billReference,
-        phone_number: input.phoneNumber ?? null,
-        provider_response: input.providerResponse ?? undefined,
-        processing_status: c2b_transaction_status[input.processingStatus],
-        reconciliation_reason: input.reconciliationReason ?? null,
-      },
-      update: {
-        payment_id: input.paymentId,
-        order_id: input.orderId,
         transaction_type: c2b_transaction_type[input.transactionType],
         transaction_time: input.transactionTime,
         transaction_amount: input.transactionAmount,
@@ -1403,26 +1389,67 @@ class PaymentService {
     }
 
     await prisma.$transaction(async (tx) => {
-      const c2b = await tx.c2bTransaction.findUnique({
+      const c2b = await tx.c2bTransaction.findFirst({
         where: { transaction_id: input.transactionId },
+        orderBy: { created_at: "asc" },
         include: { payment: true, order: true },
       });
       if (!c2b) throw new ApiError(404, "C2B transaction not found");
 
       await tx.$queryRaw`SELECT id FROM c2b_transactions WHERE id = ${c2b.id} FOR UPDATE`;
-
-      const duplicate = await tx.payments.findFirst({
-        where: { provider_reference: input.transactionId },
-        include: { orders: true },
-      });
-      if (duplicate) {
-        throw new ApiError(409, "Safaricom transaction ID has already been allocated");
-      }
+      await tx.$queryRaw`SELECT id FROM orders WHERE id = ${input.orderId} FOR UPDATE`;
 
       const order = await tx.orders.findUnique({ where: { id: input.orderId } });
       if (!order) throw new ApiError(404, "Order not found");
       if (Number(order.total.toString()) !== input.amount) {
         throw new ApiError(400, "Transaction amount does not match the order total");
+      }
+
+      if (c2b.order_id && c2b.order_id !== input.orderId) {
+        throw new ApiError(409, "C2B transaction is already tied to a different order");
+      }
+      if (Number(c2b.transaction_amount.toString()) !== input.amount) {
+        throw new ApiError(400, "Transaction amount does not match the C2B callback amount");
+      }
+
+      const finalizedForOrder = await tx.payments.findFirst({
+        where: {
+          order_id: input.orderId,
+          status: {
+            in: [
+              payment_status.SUCCESS,
+              payment_status.COMPLETED,
+              payment_status.REFUNDED,
+            ],
+          },
+        },
+      });
+      if (finalizedForOrder) {
+        if (
+          finalizedForOrder.provider === payment_provider.MPESA_C2B &&
+          finalizedForOrder.provider_reference === input.transactionId
+        ) {
+          await tx.c2bReconciliationAttempt.create({
+            data: {
+              c2b_transaction_id: c2b.id,
+              payment_id: finalizedForOrder.id,
+              order_id: finalizedForOrder.order_id,
+              evidence: input.evidence,
+              reason: input.reason,
+              outcome: "IDEMPOTENT_REPLAY",
+              attempted_by: input.changedBy,
+            },
+          });
+          return;
+        }
+        throw new ApiError(409, "Order already has a finalized payment");
+      }
+
+      const duplicate = await tx.payments.findFirst({
+        where: { provider_reference: input.transactionId },
+      });
+      if (duplicate) {
+        throw new ApiError(409, "Safaricom transaction ID has already been allocated");
       }
 
       const payment = await tx.payments.findFirst({
@@ -1433,15 +1460,60 @@ class PaymentService {
         },
       });
       if (!payment) throw new ApiError(404, "Eligible C2B payment for this order/reference was not found");
+
+      await tx.$queryRaw`SELECT id FROM payments WHERE id = ${payment.id} FOR UPDATE`;
+      const currentPayment = await tx.payments.findUnique({ where: { id: payment.id } });
+      if (!currentPayment) throw new ApiError(404, "Eligible C2B payment was not found");
+
+      if (currentPayment.order_id !== input.orderId) {
+        throw new ApiError(409, "C2B payment order assignment changed during reconciliation");
+      }
+      if (currentPayment.provider !== payment_provider.MPESA_C2B) {
+        throw new ApiError(409, "C2B payment provider mismatch");
+      }
+      if (currentPayment.c2b_payment_reference !== c2b.bill_reference) {
+        throw new ApiError(409, "C2B payment reference mismatch");
+      }
+
       if (payment.status === payment_status.SUCCESS || payment.status === payment_status.COMPLETED || payment.status === payment_status.REFUNDED) {
         throw new ApiError(409, "Payment is already final and cannot be manually allocated");
       }
-      if (Number(payment.amount.toString()) !== input.amount) {
+
+      if (
+        currentPayment.status === payment_status.SUCCESS ||
+        currentPayment.status === payment_status.COMPLETED ||
+        currentPayment.status === payment_status.REFUNDED
+      ) {
+        throw new ApiError(409, "Payment is already final and cannot be manually allocated");
+      }
+      if (currentPayment.currency !== "KES") {
+        throw new ApiError(400, "C2B payment currency must be KES");
+      }
+      if (currentPayment.customer_id !== order.user_id) {
+        throw new ApiError(409, "C2B payment customer does not match the order customer");
+      }
+      if (Number(currentPayment.amount.toString()) !== input.amount) {
         throw new ApiError(400, "Transaction amount does not match the C2B payment amount");
       }
 
+      const oldTransactionSnapshot = {
+        id: c2b.id,
+        payment_id: c2b.payment_id,
+        order_id: c2b.order_id,
+        transaction_id: c2b.transaction_id,
+        transaction_type: c2b.transaction_type,
+        transaction_time: c2b.transaction_time,
+        transaction_amount: c2b.transaction_amount,
+        business_shortcode: c2b.business_shortcode,
+        bill_reference: c2b.bill_reference,
+        phone_number: c2b.phone_number,
+        processing_status: c2b.processing_status,
+        reconciliation_reason: c2b.reconciliation_reason,
+        created_at: c2b.created_at,
+      };
+
       await tx.payments.update({
-        where: { id: payment.id },
+        where: { id: currentPayment.id },
         data: {
           status: payment_status.SUCCESS,
           transaction_ref: input.transactionId,
@@ -1452,22 +1524,15 @@ class PaymentService {
         },
       });
       await tx.orders.update({ where: { id: order.id }, data: { status: "CONFIRMED" } });
-      await tx.c2bTransaction.update({
-        where: { id: c2b.id },
+      await tx.c2bReconciliationAttempt.create({
         data: {
-          payment_id: payment.id,
+          c2b_transaction_id: c2b.id,
+          payment_id: currentPayment.id,
           order_id: order.id,
-          processing_status: c2b_transaction_status.PROCESSED,
-          reconciliation_reason: input.reason,
-          provider_response: {
-            ...(c2b.provider_response as object ?? {}),
-            manual_reconciliation: {
-              evidence: input.evidence,
-              reason: input.reason,
-              reconciled_by: input.changedBy,
-              reconciled_at: new Date().toISOString(),
-            },
-          },
+          evidence: `${input.evidence}\n\nOriginal transaction snapshot: ${JSON.stringify(oldTransactionSnapshot)}`,
+          reason: input.reason,
+          outcome: "PROCESSED",
+          attempted_by: input.changedBy,
         },
       });
 
@@ -1486,9 +1551,14 @@ class PaymentService {
   }
 
   async getC2bTransactionById(transactionId: string) {
-    return prisma.c2bTransaction.findUnique({
+    return prisma.c2bTransaction.findFirst({
       where: { transaction_id: transactionId },
-      include: { payment: true, order: true },
+      orderBy: { created_at: "asc" },
+      include: {
+        payment: true,
+        order: true,
+        reconciliationAttempts: { orderBy: { created_at: "asc" } },
+      },
     });
   }
 
