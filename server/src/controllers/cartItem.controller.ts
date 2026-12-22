@@ -34,9 +34,8 @@ class CartItemController {
   // =====================================================
   async getCartItems(req: Request, res: Response, next: NextFunction) {
     try {
-      const cart_id = Number(req.params.cart_id);
-
-      const items = await cartItemService.getCartItems(cart_id);
+      const userId = (req as any).user?.id;
+      const items = await cartItemService.getCartItems(userId);
 
       return res.status(200).json({
         success: true,
@@ -54,8 +53,13 @@ class CartItemController {
   async getCartItemById(req: Request, res: Response, next: NextFunction) {
     try {
       const id = Number(req.params.id);
+      const userId = (req as any).user?.id;
 
-      const item = await cartItemService.getCartItemById(id);
+      if (!id || Number.isNaN(id)) {
+        return next(new ApiError(400, "Valid cart item id is required"));
+      }
+
+      const item = await cartItemService.getCartItemById(id, userId);
 
       if (!item) {
         return next(new ApiError(404, "Cart item not found"));
@@ -77,6 +81,7 @@ class CartItemController {
   async updateQuantity(req: Request, res: Response, next: NextFunction) {
     try {
       const id = Number(req.params.id);
+      const userId = (req as any).user?.id;
       const { quantity } = req.body;
 
       if (!quantity) {
@@ -86,7 +91,7 @@ class CartItemController {
       const item = await cartItemService.updateQuantity(
         id,
         { quantity },
-        (req as any).user?.id,
+        userId,
         (req as any).session_id
       );
 
@@ -96,7 +101,7 @@ class CartItemController {
         data: item,
       });
     } catch (error: any) {
-      return next(new ApiError(404, error.message));
+      return next(error);
     }
   }
 
@@ -105,17 +110,16 @@ class CartItemController {
   // =====================================================
   async removeItem(req: Request, res: Response, next: NextFunction) {
     try {
-      const { cart_id, product_id } = req.body;
+      const { product_id } = req.body;
+      const userId = (req as any).user?.id;
 
-      if (!cart_id || !product_id) {
-        return next(
-          new ApiError(400, "cart_id and product_id are required")
-        );
+      if (!product_id || Number.isNaN(Number(product_id))) {
+        return next(new ApiError(400, "Valid product_id is required"));
       }
 
       await cartItemService.removeItem(
-        { cart_id, product_id },
-        (req as any).user?.id,
+        { product_id: Number(product_id) },
+        userId,
         (req as any).session_id
       );
 
@@ -134,10 +138,15 @@ class CartItemController {
   async deleteItem(req: Request, res: Response, next: NextFunction) {
     try {
       const id = Number(req.params.id);
+      const userId = (req as any).user?.id;
+
+      if (!id || Number.isNaN(id)) {
+        return next(new ApiError(400, "Valid cart item id is required"));
+      }
 
       await cartItemService.deleteItem(
         { id },
-        (req as any).user?.id,
+        userId,
         (req as any).session_id
       );
 
@@ -155,9 +164,8 @@ class CartItemController {
   // =====================================================
   async clearCart(req: Request, res: Response, next: NextFunction) {
     try {
-      const cart_id = Number(req.params.cart_id);
-
-      await cartItemService.clearCart(cart_id);
+      const userId = (req as any).user?.id;
+      await cartItemService.clearCart(userId);
 
       return res.status(200).json({
         success: true,

@@ -1,26 +1,45 @@
 import { Router } from "express";
-import { roleController } from "../controllers";
-import { validate } from "../middlewares";
+import { roleController, permissionController } from "../controllers";
 import {
+  authenticateMiddleware,
+  requirePermission,
+  validate,
+} from "../middlewares";
+import {
+  AssignUserRoleSchema,
   CreateRoleSchema,
-  UpdateRoleSchema,
   DeleteRoleSchema,
+  RemoveUserRoleSchema,
+  UpdateRoleSchema,
 } from "../schemas";
 
 const router = Router();
 
+router.post(
+  "/:roleId/apply-preset",
+  authenticateMiddleware,
+  requirePermission(["MANAGE_ROLES", "MANAGE_PERMISSIONS"]),
+  (req, res, next) => permissionController.applyRolePreset(req, res, next)
+);
+
 // =====================================================
 // GET ALL ROLES
 // =====================================================
-router.get("/", (req, res, next) =>
-  roleController.getAllRoles(req, res, next)
+router.get(
+  "/",
+  authenticateMiddleware,
+  requirePermission(["MANAGE_ROLES"]),
+  (req, res, next) => roleController.getAllRoles(req, res, next)
 );
 
 // =====================================================
 // GET ROLE BY ID
 // =====================================================
-router.get("/:id", (req, res, next) =>
-  roleController.getRoleById(req, res, next)
+router.get(
+  "/:id",
+  authenticateMiddleware,
+  requirePermission(["MANAGE_ROLES"]),
+  (req, res, next) => roleController.getRoleById(req, res, next)
 );
 
 // =====================================================
@@ -28,6 +47,8 @@ router.get("/:id", (req, res, next) =>
 // =====================================================
 router.post(
   "/",
+  authenticateMiddleware,
+  requirePermission(["MANAGE_ROLES"]),
   validate(CreateRoleSchema),
   (req, res, next) => roleController.createRole(req, res, next)
 );
@@ -37,6 +58,8 @@ router.post(
 // =====================================================
 router.put(
   "/:id",
+  authenticateMiddleware,
+  requirePermission(["MANAGE_ROLES"]),
   validate(UpdateRoleSchema),
   (req, res, next) => roleController.updateRole(req, res, next)
 );
@@ -46,6 +69,8 @@ router.put(
 // =====================================================
 router.delete(
   "/:id",
+  authenticateMiddleware,
+  requirePermission(["MANAGE_ROLES"]),
   validate(DeleteRoleSchema),
   (req, res, next) => roleController.deleteRole(req, res, next)
 );
@@ -53,15 +78,23 @@ router.delete(
 // =====================================================
 // ASSIGN ROLE TO USER
 // =====================================================
-router.post("/assign", (req, res, next) =>
-  roleController.assignRoleToUser(req, res, next)
+router.post(
+  "/assign",
+  authenticateMiddleware,
+  requirePermission(["MANAGE_ROLES"]),
+  validate(AssignUserRoleSchema),
+  (req, res, next) => roleController.assignRoleToUser(req, res, next)
 );
 
 // =====================================================
 // REMOVE ROLE FROM USER
 // =====================================================
-router.post("/remove", (req, res, next) =>
-  roleController.removeRoleFromUser(req, res, next)
+router.post(
+  "/remove",
+  authenticateMiddleware,
+  requirePermission(["MANAGE_ROLES"]),
+  validate(RemoveUserRoleSchema),
+  (req, res, next) => roleController.removeRoleFromUser(req, res, next)
 );
 
 export default router;

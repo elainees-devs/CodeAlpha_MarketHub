@@ -4,8 +4,10 @@ import {
   RegisterInput,
   LoginInput,
   ChangePasswordInput,
+  RefreshTokenInput,
   VerifyTokenInput,
 } from "../schemas";
+import { verifyToken } from "../utils";
 
 class AuthController {
   // =====================================================
@@ -44,6 +46,7 @@ class AuthController {
         data: {
           user: result.user,
           token: result.token,
+          refreshToken: result.refreshToken,
         },
       });
     } catch (error) {
@@ -103,16 +106,13 @@ class AuthController {
   // =====================================================
   async refreshToken(req: Request, res: Response, next: NextFunction) {
     try {
-      const userId = (req as any).user!.id;
-
-      const user = await authService.refreshToken(userId);
+      const data: RefreshTokenInput = req.body;
+      const result = await authService.refreshToken(data.refreshToken);
 
       return res.status(200).json({
         success: true,
         message: "Token refreshed successfully",
-        data: {
-          user,
-        },
+        data: result,
       });
     } catch (error) {
       next(error);
@@ -125,13 +125,50 @@ class AuthController {
   async verifyToken(req: Request, res: Response, next: NextFunction) {
     try {
       const data: VerifyTokenInput = req.body;
+      const { token } = data;
+
+      const decoded = verifyToken(token);
+
+      if (!decoded) {
+        return res.status(401).json({
+          success: false,
+          message: "Invalid or expired token",
+        });
+      }
 
       return res.status(200).json({
         success: true,
         message: "Token is valid",
         data: {
-          token: data.token,
+          valid: true,
+          payload: {
+            id: decoded.id,
+            email: decoded.email,
+            roles: decoded.roles,
+            jti: decoded.jti,
+          },
         },
+      });
+    } catch (error) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid or expired token",
+      });
+    }
+  }
+
+  // =====================================================
+  // LOGOUT
+  // =====================================================
+  async logout(req: Request, res: Response, next: NextFunction) {
+    try {
+      const userId = (req as any).user!.id;
+
+      await authService.logout(userId);
+
+      return res.status(200).json({
+        success: true,
+        message: "Logged out successfully",
       });
     } catch (error) {
       next(error);

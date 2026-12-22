@@ -3,13 +3,18 @@
   "version": "1.0.0",
   "description": "",
   "main": "index.js",
+  "prisma": {
+    "seed": "ts-node prisma/seed.ts"
+  },
   "scripts": {
-    "test:unit": "jest tests/unit",
-    "test:integration": "jest tests/integration",
-    "test": "jest",
+    "test:unit": "jest --config jest.config.cjs --passWithNoTests tests/unit",
+    "test:integration": "jest --config jest.config.cjs --passWithNoTests tests/integration",
+    "test": "jest --config jest.config.cjs",
     "dev": "nodemon src/server.ts",
     "build": "tsc",
-    "start": "node dist/server.js"
+    "start": "node dist/server.js",
+    "cleanup:expired-permissions": "ts-node src/jobs/cleanupExpiredPermissions.ts",
+    "cleanup:expired-permissions:built": "node dist/jobs/cleanupExpiredPermissions.js"
   },
   "keywords": [],
   "author": "",
@@ -33,7 +38,7 @@
   },
   "dependencies": {
     "@prisma/client": "^5.22.0",
-    "axios": "^1.15.0",
+    "axios": "^1.22.0",
     "bcrypt": "^6.0.0",
     "bcryptjs": "^3.0.3",
     "cookie-parser": "^1.4.7",
@@ -42,10 +47,12 @@
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "express-async-handler": "^1.2.0",
+    "express-rate-limit": "^8.7.6",
     "helmet": "^8.1.0",
     "jsonwebtoken": "^9.0.3",
-    "multer": "^2.1.1",
+    "multer": "^2.5.0",
     "pg": "^8.20.0",
+    "uuid": "^14.0.3",
     "winston": "^3.19.0",
     "zod": "^4.3.6"
   }

@@ -17,7 +17,7 @@ export const CartItemSchema = z.object({
 });
 
 export const CreateCartItemSchema = z.object({
-  cart_id: z.number(),
+  cart_id: z.number().optional(),
   product_id: z.number(),
   quantity: z.number().int().min(1),
 });
@@ -27,7 +27,6 @@ export const UpdateCartItemSchema = z.object({
 });
 
 export const RemoveCartItemSchema = z.object({
-  cart_id: z.number(),
   product_id: z.number(),
 });
 

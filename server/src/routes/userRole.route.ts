@@ -1,6 +1,10 @@
 import { Router } from "express";
 import { userRoleController } from "../controllers";
-import { validate } from "../middlewares";
+import {
+  authenticateMiddleware,
+  requirePermission,
+  validate,
+} from "../middlewares";
 import {
   AssignUserRoleSchema,
   RemoveUserRoleSchema,
@@ -13,6 +17,8 @@ const router = Router();
 // =====================================================
 router.post(
   "/assign",
+  authenticateMiddleware,
+  requirePermission(["MANAGE_ROLES"]),
   validate(AssignUserRoleSchema),
   (req, res, next) => userRoleController.assignRoleToUser(req, res, next)
 );
@@ -22,6 +28,8 @@ router.post(
 // =====================================================
 router.post(
   "/remove",
+  authenticateMiddleware,
+  requirePermission(["MANAGE_ROLES"]),
   validate(RemoveUserRoleSchema),
   (req, res, next) => userRoleController.removeRoleFromUser(req, res, next)
 );
@@ -31,6 +39,8 @@ router.post(
 // =====================================================
 router.get(
   "/user/:user_id",
+  authenticateMiddleware,
+  requirePermission(["MANAGE_ROLES"]),
   (req, res, next) => userRoleController.getRolesByUser(req, res, next)
 );
 

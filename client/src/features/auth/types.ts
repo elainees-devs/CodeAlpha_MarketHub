@@ -6,6 +6,8 @@ import type { AuthUser } from "../../services/authService";
 export type AuthState = {
   user: AuthUser | null;
   token: string | null;
+  refreshToken: string | null;
+  isAuthenticated: boolean;
   loading: boolean;
   error: string | null;
 };

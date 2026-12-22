@@ -48,6 +48,7 @@ export const ProductResponseSchema = z.object({
   stock: z.number(),
   category_id: z.number(),
   subcategory_id: z.number().nullable().optional(),
+  vendor_id: z.number().nullable().optional(),
   product_images: z.array(ProductImageResponseSchema).optional(),
 
   created_at: z.coerce.date(),

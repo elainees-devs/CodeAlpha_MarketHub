@@ -9,7 +9,6 @@ import {
   CreateCartItemSchema,
   UpdateCartItemSchema,
   RemoveCartItemSchema,
-  DeleteCartItemSchema,
 } from "../schemas/cartItem.schema";
 
 const router = Router();
@@ -68,7 +67,6 @@ router.delete(
 router.delete(
   "/:id",
   authenticateMiddleware,
-  validate(DeleteCartItemSchema),
   (req, res, next) => cartItemController.deleteItem(req, res, next)
 );
 

@@ -1,6 +1,10 @@
 import { Router } from "express";
 import { userPermissionController } from "../controllers";
-import { validate } from "../middlewares";
+import {
+  authenticateMiddleware,
+  requirePermission,
+  validate,
+} from "../middlewares";
 import {
   AssignUserPermissionSchema,
   RemoveUserPermissionSchema,
@@ -13,6 +17,8 @@ const router = Router();
 // =====================================================
 router.post(
   "/assign",
+  authenticateMiddleware,
+  requirePermission(["MANAGE_PERMISSIONS"]),
   validate(AssignUserPermissionSchema),
   (req, res, next) =>
     userPermissionController.assignPermissionToUser(req, res, next)
@@ -23,6 +29,8 @@ router.post(
 // =====================================================
 router.post(
   "/remove",
+  authenticateMiddleware,
+  requirePermission(["MANAGE_PERMISSIONS"]),
   validate(RemoveUserPermissionSchema),
   (req, res, next) =>
     userPermissionController.removePermissionFromUser(req, res, next)
@@ -33,6 +41,8 @@ router.post(
 // =====================================================
 router.get(
   "/user/:user_id",
+  authenticateMiddleware,
+  requirePermission(["MANAGE_PERMISSIONS"]),
   (req, res, next) =>
     userPermissionController.getPermissionsByUser(req, res, next)
 );

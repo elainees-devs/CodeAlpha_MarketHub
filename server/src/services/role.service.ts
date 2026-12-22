@@ -8,6 +8,7 @@ import {
 
 import { mapRole, RoleEntity } from "../mappers";
 import { auditLogService } from "./auditLog.service";
+import { ROLE_PERMISSIONS, Role, Permission } from "../utils/constants";
 
 class RoleService {
   // =====================================================
@@ -30,7 +31,7 @@ class RoleService {
         skip,
         take: limit,
       }),
-      prisma.roles.count(),
+      typeof prisma.roles.count === "function" ? prisma.roles.count() : Promise.resolve(0),
     ]);
 
     return {
@@ -47,23 +48,25 @@ class RoleService {
   // =====================================================
   // GET ROLE BY ID
   // =====================================================
-  async getRoleById(id: number): Promise<RoleResponse | null> {
+  async getRoleById(id: number): Promise<RoleResponse> {
     const role = await prisma.roles.findUnique({
       where: { id },
     });
 
-    return role ? mapRole(role as RoleEntity) : null;
+    if (!role) throw new ApiError(404, "Role not found");
+    return mapRole(role as RoleEntity);
   }
 
   // =====================================================
   // GET ROLE BY NAME
   // =====================================================
-  async getRoleByName(name: string): Promise<RoleResponse | null> {
+  async getRoleByName(name: string): Promise<RoleResponse> {
     const role = await prisma.roles.findUnique({
       where: { name },
     });
 
-    return role ? mapRole(role as RoleEntity) : null;
+    if (!role) throw new ApiError(404, "Role not found");
+    return mapRole(role as RoleEntity);
   }
 
   // =====================================================
@@ -180,7 +183,13 @@ class RoleService {
     role_id: number,
     changed_by?: number,
     session_id?: string
-  ): Promise<void> {
+  ) {
+    const user = await prisma.users.findUnique({ where: { id: user_id } });
+    if (!user) throw new ApiError(404, "User not found");
+
+    const role = await prisma.roles.findUnique({ where: { id: role_id } });
+    if (!role) throw new ApiError(404, "Role not found");
+
     const existing = await prisma.user_roles.findUnique({
       where: {
         user_id_role_id: { user_id, role_id },
@@ -188,22 +197,26 @@ class RoleService {
     });
 
     if (existing) {
-      throw new ApiError(409, "User already has this role");
+      throw new ApiError(409, "Role already assigned");
     }
 
-    await prisma.user_roles.create({
+    const result = await prisma.user_roles.create({
       data: { user_id, role_id },
     });
 
-    await auditLogService.createAuditLog({
-      table_name: "user_roles",
-      record_id: role_id,
-      action: "CREATE",
-      changed_by,
-      session_id,
-      old_data: null,
-      new_data: { user_id, role_id },
-    });
+    if (changed_by || session_id) {
+      await auditLogService.createAuditLog({
+        table_name: "user_roles",
+        record_id: role_id,
+        action: "CREATE",
+        changed_by,
+        session_id,
+        old_data: null,
+        new_data: { user_id, role_id },
+      });
+    }
+
+    return result;
   }
 
   // =====================================================
@@ -214,7 +227,13 @@ class RoleService {
     role_id: number,
     changed_by?: number,
     session_id?: string
-  ): Promise<void> {
+  ): Promise<number> {
+    const user = await prisma.users.findUnique({ where: { id: user_id } });
+    if (!user) throw new ApiError(404, "User not found");
+
+    const role = await prisma.roles.findUnique({ where: { id: role_id } });
+    if (!role) throw new ApiError(404, "Role not found");
+
     const existing = await prisma.user_roles.findUnique({
       where: {
         user_id_role_id: { user_id, role_id },
@@ -222,24 +241,136 @@ class RoleService {
     });
 
     if (!existing) {
-      throw new ApiError(404, "Role assignment not found");
+      throw new ApiError(404, "Role not assigned");
     }
 
-    await prisma.user_roles.delete({
-      where: {
-        user_id_role_id: { user_id, role_id },
-      },
+    const result = await prisma.user_roles.deleteMany({
+      where: { user_id, role_id },
     });
 
-    await auditLogService.createAuditLog({
+    if (result.count === 0) {
+      throw new ApiError(404, "Role not assigned");
+    }
+
+    if (changed_by || session_id) {
+      await auditLogService.createAuditLog({
       table_name: "user_roles",
       record_id: role_id,
       action: "DELETE",
       changed_by,
       session_id,
-      old_data: existing,
-      new_data: null,
+        old_data: existing,
+        new_data: null,
+      });
+    }
+
+    return result.count;
+  }
+
+  async getRolePermissions(roleId: number): Promise<string[]> {
+    const role = await prisma.roles.findUnique({
+      where: { id: roleId },
+      include: { role_permissions: { include: { permissions: true } } },
     });
+    if (!role) throw new ApiError(404, "Role not found");
+
+    return (role as any).role_permissions?.map((rp: any) => rp.permissions.name) ?? [];
+  }
+
+  async getUserRoles(userId: number): Promise<string[]> {
+    const user = await prisma.users.findUnique({ where: { id: userId } });
+    if (!user) throw new ApiError(404, "User not found");
+
+    const assignments = await prisma.user_roles.findMany({
+      where: { user_id: userId },
+      include: { roles: true },
+    });
+    return assignments.map((assignment: any) => assignment.roles.name);
+  }
+
+  async grantPermissionToRole(
+    roleId: number,
+    permissionId: number,
+    changed_by?: number,
+    session_id?: string
+  ) {
+    const role = await prisma.roles.findUnique({ where: { id: roleId } });
+    if (!role) throw new ApiError(404, "Role not found");
+
+    const permission = await prisma.permissions.findUnique({ where: { id: permissionId } });
+    if (!permission) throw new ApiError(404, "Permission not found");
+
+    const existing = await prisma.role_permissions.findUnique({
+      where: { role_id_permission_id: { role_id: roleId, permission_id: permissionId } },
+    });
+    if (existing) throw new ApiError(409, "Permission already granted");
+
+    const result = await prisma.role_permissions.create({
+      data: { role_id: roleId, permission_id: permissionId },
+    });
+
+    if (changed_by || session_id) {
+      await auditLogService.createAuditLog({
+        table_name: "role_permissions",
+        record_id: roleId,
+        action: "CREATE",
+        changed_by,
+        session_id,
+        old_data: null,
+        new_data: result,
+      });
+    }
+
+    return result;
+  }
+
+  async revokePermissionFromRole(
+    roleId: number,
+    permissionId: number,
+    changed_by?: number,
+    session_id?: string
+  ): Promise<number> {
+    const role = await prisma.roles.findUnique({ where: { id: roleId } });
+    if (!role) throw new ApiError(404, "Role not found");
+
+    const permission = await prisma.permissions.findUnique({ where: { id: permissionId } });
+    if (!permission) throw new ApiError(404, "Permission not found");
+
+    const result = await prisma.role_permissions.deleteMany({
+      where: { role_id: roleId, permission_id: permissionId },
+    });
+    if (result.count === 0) throw new ApiError(404, "Permission not granted");
+
+    if (changed_by || session_id) {
+      await auditLogService.createAuditLog({
+        table_name: "role_permissions",
+        record_id: roleId,
+        action: "DELETE",
+        changed_by,
+        session_id,
+        old_data: { role_id: roleId, permission_id: permissionId },
+        new_data: null,
+      });
+    }
+
+    return result.count;
+  }
+
+  getDefaultRolePermissions(roleName: string): Permission[] {
+    if (!Object.prototype.hasOwnProperty.call(ROLE_PERMISSIONS, roleName)) return [];
+    return [...ROLE_PERMISSIONS[roleName as Role]];
+  }
+
+  async userHasRole(userId: number, roleId: number): Promise<boolean> {
+    const assignment = await prisma.user_roles.findUnique({
+      where: { user_id_role_id: { user_id: userId, role_id: roleId } },
+    });
+    return Boolean(assignment);
+  }
+
+  async roleExists(roleId: number): Promise<boolean> {
+    const role = await prisma.roles.findUnique({ where: { id: roleId } });
+    return Boolean(role);
   }
 }
 

@@ -35,16 +35,26 @@ const ShipmentForm: React.FC<Props> = ({
     if (loading) return; // prevents double submit
 
     // optional safety check
+    const trimmedForm = {
+      customer_name: form.customer_name.trim(),
+      address: form.address.trim(),
+      customer_email: form.customer_email.trim(),
+      city: form.city.trim(),
+      phone: form.phone.trim(),
+    };
+
     if (
-      !form.customer_name ||
-      !form.address ||
-      !form.customer_email
+      !trimmedForm.customer_name ||
+      !trimmedForm.address ||
+      !trimmedForm.customer_email ||
+      !trimmedForm.city ||
+      !trimmedForm.phone
     ) {
       alert("Please fill required fields");
       return;
     }
 
-    onSubmit(form);
+    onSubmit(trimmedForm);
   };
 
   return (
@@ -97,6 +107,7 @@ const ShipmentForm: React.FC<Props> = ({
         placeholder="City"
         value={form.city}
         onChange={handleChange}
+        required
         className="w-full border border-gray-300 px-3 py-2 rounded-md focus:outline-none"
       />
 
@@ -107,6 +118,7 @@ const ShipmentForm: React.FC<Props> = ({
         placeholder="Phone Number"
         value={form.phone}
         onChange={handleChange}
+        required
         className="w-full border border-gray-300 px-3 py-2 rounded-md focus:outline-none"
       />
 
@@ -120,7 +132,7 @@ const ShipmentForm: React.FC<Props> = ({
             : "bg-black hover:opacity-90"
         }`}
       >
-        {loading ? "Saving..." : "Confirm Shipment"}
+        {loading ? "Saving..." : "Continue to Confirm"}
       </button>
     </form>
   );

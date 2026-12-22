@@ -18,12 +18,31 @@ enum order_status {
 enum payment_provider {
   STRIPE
   MPESA
+  MPESA_C2B
   PAYPAL
+  COD
+}
+
+enum c2b_transaction_status {
+  RECEIVED
+  VALIDATED
+  PROCESSED
+  AMOUNT_MISMATCH
+  UNKNOWN_REFERENCE
+  DUPLICATE
+  FAILED
+}
+
+enum c2b_transaction_type {
+  VALIDATION
+  CONFIRMATION
 }
 
 enum payment_status {
   PENDING
   PROCESSING
+  UNKNOWN
+  SUCCESS
   COMPLETED
   FAILED
   REFUNDED
@@ -43,22 +62,25 @@ enum discount_type {
   FIXED
 }
 
-
 model users {
-  id               Int       @id @default(autoincrement())
-  name             String
-  email            String    @unique
-  password_hash    String
-  created_at       DateTime  @default(now())
-  deleted_at       DateTime?
+  id            Int       @id @default(autoincrement())
+  name          String
+  email         String    @unique
+  password_hash String
+  created_at    DateTime  @default(now())
+  deleted_at    DateTime?
 
-  carts            carts?
-  orders           orders[]
-  user_roles       user_roles[]
-  user_permissions user_permissions[]
-  vendors          vendors?
-  audit_logs       audit_logs[]
-  refreshTokens    refresh_tokens[]
+  carts                    carts?
+  orders                   orders[]
+  user_roles               user_roles[]
+  user_permissions         user_permissions[]
+  vendors                  vendors?
+  audit_logs               audit_logs[]
+  refreshTokens            refresh_tokens[]
+  products_owned           products[]
+  permission_audit_logs    permission_audit_logs[] @relation("PermissionAuditActor")
+  permission_audit_targets permission_audit_logs[] @relation("PermissionAuditTarget")
+  payments                 payments[]
 
   @@index([email])
   @@index([name])
@@ -66,41 +88,46 @@ model users {
 }
 
 model refresh_tokens {
-  id         Int      @id @default(autoincrement())
-  token      String   @unique
-  user_id    Int
-  user       users     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  id      Int    @id @default(autoincrement())
+  token   String @unique
+  user_id Int
+  user    users  @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
-  expires_at DateTime
-  created_at DateTime @default(now())
+  expires_at       DateTime
+  created_at       DateTime  @default(now())
+  family_id        String?
+  revoked_at       DateTime?
+  replaced_by_hash String?
+  reused_at        DateTime?
+
+  @@index([family_id])
+  @@index([user_id, revoked_at])
 }
 
-
 model roles {
-  id               Int      @id @default(autoincrement())
-  name             String   @unique
-  description      String?
-  created_at       DateTime @default(now())
+  id          Int      @id @default(autoincrement())
+  name        String   @unique
+  description String?
+  created_at  DateTime @default(now())
 
-  user_roles       user_roles[]
-  role_permissions role_permissions[]
+  user_roles            user_roles[]
+  role_permissions      role_permissions[]
+  permission_audit_logs permission_audit_logs[]
 
   @@index([name])
 }
 
-
 model permissions {
-  id               Int      @id @default(autoincrement())
-  name             String   @unique
-  description      String?
-  created_at       DateTime @default(now())
+  id          Int      @id @default(autoincrement())
+  name        String   @unique
+  description String?
+  created_at  DateTime @default(now())
 
   user_permissions user_permissions[]
   role_permissions role_permissions[]
 
   @@index([name])
 }
-
 
 model user_roles {
   user_id Int
@@ -112,28 +139,61 @@ model user_roles {
   @@id([user_id, role_id])
 }
 
-
 model user_permissions {
   user_id       Int
   permission_id Int
+  expires_at    DateTime?
+  reason        String?
+  granted_by    Int?
+  created_at    DateTime  @default(now())
 
-  users users @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  users       users       @relation(fields: [user_id], references: [id], onDelete: Cascade)
   permissions permissions @relation(fields: [permission_id], references: [id], onDelete: Cascade)
 
   @@id([user_id, permission_id])
+  @@index([expires_at])
 }
-
 
 model role_permissions {
   role_id       Int
   permission_id Int
+  expires_at    DateTime?
+  reason        String?
+  granted_by    Int?
+  created_at    DateTime  @default(now())
 
-  roles roles @relation(fields: [role_id], references: [id], onDelete: Cascade)
+  roles       roles       @relation(fields: [role_id], references: [id], onDelete: Cascade)
   permissions permissions @relation(fields: [permission_id], references: [id], onDelete: Cascade)
 
   @@id([role_id, permission_id])
+  @@index([expires_at])
 }
 
+model permission_audit_logs {
+  id             String   @id @default(cuid())
+  actor_user_id  Int?
+  target_user_id Int?
+  target_role_id Int?
+  action         String
+  resource_type  String
+  resource_id    String?
+  permission     String?
+  reason         String?
+  ip_address     String?
+  user_agent     String?
+  status         String
+  details        Json?
+  timestamp      DateTime @default(now())
+
+  actor_user  users? @relation("PermissionAuditActor", fields: [actor_user_id], references: [id], onDelete: SetNull)
+  target_user users? @relation("PermissionAuditTarget", fields: [target_user_id], references: [id], onDelete: SetNull)
+  target_role roles? @relation(fields: [target_role_id], references: [id], onDelete: SetNull)
+
+  @@index([actor_user_id, timestamp])
+  @@index([resource_type, resource_id])
+  @@index([action])
+  @@index([timestamp])
+}
 
 model vendors {
   id            Int       @id @default(autoincrement())
@@ -152,12 +212,11 @@ model vendors {
   @@index([deleted_at])
 }
 
-
 model categories {
-  id            Int       @id @default(autoincrement())
-  name          String    @unique
-  created_at    DateTime  @default(now())
-  deleted_at    DateTime?
+  id         Int       @id @default(autoincrement())
+  name       String    @unique
+  created_at DateTime  @default(now())
+  deleted_at DateTime?
 
   products      products[]
   subcategories subcategories[]
@@ -166,12 +225,11 @@ model categories {
   @@index([deleted_at])
 }
 
-
 model subcategories {
-  id          Int      @id @default(autoincrement())
+  id          Int       @id @default(autoincrement())
   name        String
   category_id Int?
-  created_at  DateTime @default(now())
+  created_at  DateTime  @default(now())
   deleted_at  DateTime?
 
   categories categories? @relation(fields: [category_id], references: [id], onDelete: Cascade)
@@ -181,20 +239,21 @@ model subcategories {
   @@index([category_id])
 }
 
-
 model products {
-  id             Int      @id @default(autoincrement())
+  id             Int       @id @default(autoincrement())
   name           String
   description    String?
-  price          Decimal  @db.Decimal(10,2)
-  stock          Int      @default(0)
+  price          Decimal   @db.Decimal(10, 2)
+  stock          Int       @default(0)
   category_id    Int
   subcategory_id Int?
-  created_at     DateTime @default(now())
+  vendor_id      Int?
+  created_at     DateTime  @default(now())
   deleted_at     DateTime?
 
-  categories      categories @relation(fields: [category_id], references: [id], onDelete: Restrict)
-  subcategories  subcategories? @relation(fields: [subcategory_id], references: [id], onDelete: Restrict)
+  categories    categories     @relation(fields: [category_id], references: [id], onDelete: Restrict)
+  subcategories subcategories? @relation(fields: [subcategory_id], references: [id], onDelete: Restrict)
+  vendor        users?         @relation(fields: [vendor_id], references: [id], onDelete: SetNull)
 
   cart_items     cart_items[]
   order_items    order_items[]
@@ -206,21 +265,21 @@ model products {
   @@index([stock])
   @@index([category_id])
   @@index([subcategory_id])
+  @@index([vendor_id])
   @@index([deleted_at])
 }
 
-
 model discounts {
-  id         Int      @id @default(autoincrement())
-  product_id Int
-  vendor_id  Int
-  code       String?
-  discount_type       discount_type
-  value      Decimal  @db.Decimal(10,2)
-  start_date DateTime
-  end_date   DateTime
-  is_active  Boolean  @default(true)
-  created_at DateTime @default(now())
+  id            Int           @id @default(autoincrement())
+  product_id    Int
+  vendor_id     Int
+  code          String?
+  discount_type discount_type
+  value         Decimal       @db.Decimal(10, 2)
+  start_date    DateTime
+  end_date      DateTime
+  is_active     Boolean       @default(true)
+  created_at    DateTime      @default(now())
 
   products products @relation(fields: [product_id], references: [id], onDelete: Cascade)
   vendors  vendors  @relation(fields: [vendor_id], references: [id], onDelete: Cascade)
@@ -230,12 +289,11 @@ model discounts {
   @@index([is_active, start_date, end_date])
 }
 
-
 model carts {
-  id         Int      @id @default(autoincrement())
-  user_id    Int?     @unique
-  session_id String?  @unique
-  created_at DateTime @default(now())
+  id         Int       @id @default(autoincrement())
+  user_id    Int?      @unique
+  session_id String?   @unique
+  created_at DateTime  @default(now())
   deleted_at DateTime?
 
   users users? @relation(fields: [user_id], references: [id], onDelete: Cascade)
@@ -247,13 +305,12 @@ model carts {
   @@index([deleted_at])
 }
 
-
 model cart_items {
-  id         Int      @id @default(autoincrement())
+  id         Int       @id @default(autoincrement())
   cart_id    Int
   product_id Int
   quantity   Int
-  created_at DateTime @default(now())
+  created_at DateTime  @default(now())
   deleted_at DateTime?
 
   carts    carts    @relation(fields: [cart_id], references: [id], onDelete: Cascade)
@@ -262,37 +319,43 @@ model cart_items {
   @@unique([cart_id, product_id])
 }
 
-
 model orders {
-  id               Int           @id @default(autoincrement())
-  user_id          Int?
-  total            Decimal       @db.Decimal(10,2)
-  status           order_status  @default(PENDING)
-  shipping_address String?
-  phone            String?
-  customer_name    String?
-  customer_email   String?
-  created_at       DateTime      @default(now())
-  deleted_at       DateTime?
+  id                       Int          @id @default(autoincrement())
+  user_id                  Int?
+  checkout_idempotency_key String?
+  subtotal                 Decimal      @default(0) @db.Decimal(10, 2)
+  discount                 Decimal      @default(0) @db.Decimal(10, 2)
+  tax                      Decimal      @default(0) @db.Decimal(10, 2)
+  shipping                 Decimal      @default(0) @db.Decimal(10, 2)
+  total                    Decimal      @db.Decimal(10, 2)
+  status                   order_status @default(PENDING)
+  shipping_address         String?
+  phone                    String?
+  customer_name            String?
+  customer_email           String?
+  created_at               DateTime     @default(now())
+  deleted_at               DateTime?
 
   users users? @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
-  order_items order_items[]
-  payments     payments[]
-  shipments    shipments[]
+  order_items               order_items[]
+  payments                  payments[]
+  shipments                 shipments[]
+  c2bTransactions           C2bTransaction[]
+  c2bReconciliationAttempts C2bReconciliationAttempt[]
 
+  @@unique([user_id, checkout_idempotency_key])
   @@index([user_id])
   @@index([status])
 }
 
-
 model order_items {
-  id         Int     @id @default(autoincrement())
+  id         Int       @id @default(autoincrement())
   order_id   Int
   product_id Int
   quantity   Int
-  price      Decimal @db.Decimal(10,2)
-  created_at DateTime @default(now())
+  price      Decimal   @db.Decimal(10, 2)
+  created_at DateTime  @default(now())
   deleted_at DateTime?
 
   orders   orders   @relation(fields: [order_id], references: [id], onDelete: Cascade)
@@ -302,33 +365,145 @@ model order_items {
   @@index([product_id])
 }
 
-
 model payments {
-  id              Int              @id @default(autoincrement())
-  order_id        Int
-  provider        payment_provider
-  amount          Decimal @db.Decimal(10,2)
-  status          payment_status @default(PENDING)
-  transaction_ref String @unique
-  attempt_count   Int @default(1)
-  created_at      DateTime @default(now())
+  id                           Int              @id @default(autoincrement())
+  order_id                     Int
+  customer_id                  Int?
+  provider                     payment_provider
+  amount                       Decimal          @db.Decimal(10, 2)
+  currency                     String           @default("KES")
+  status                       payment_status   @default(PENDING)
+  idempotency_key              String?
+  transaction_ref              String           @unique
+  merchant_request_id          String?
+  checkout_request_id          String?          @unique
+  provider_reference           String?          @unique
+  c2b_payment_reference        String?          @unique
+  failure_reason               String?
+  attempt_count                Int              @default(1)
+  created_at                   DateTime         @default(now())
+  updated_at                   DateTime         @updatedAt
+  paid_at                      DateTime?
+  reconciliation_attempt_count Int              @default(0)
+  last_reconciliation_at       DateTime?
+  next_reconciliation_at       DateTime?
+  reconciliation_reason        String?
 
-  orders orders @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  orders                    orders                       @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  customer                  users?                       @relation(fields: [customer_id], references: [id], onDelete: Cascade)
+  mpesaCallbackEvents       MpesaCallbackEvent[]
+  reconciliationAttempts    MpesaReconciliationAttempt[]
+  c2bTransactions           C2bTransaction[]
+  c2bReconciliationAttempts C2bReconciliationAttempt[]
 
+  @@unique([customer_id, idempotency_key])
   @@index([order_id])
+  @@index([customer_id])
   @@index([status])
+  @@index([checkout_request_id])
+  @@index([provider_reference])
+  @@index([c2b_payment_reference])
 }
 
+model MpesaCallbackEvent {
+  id                  Int      @id @default(autoincrement())
+  payment_id          Int?
+  checkout_request_id String
+  merchant_request_id String?
+  provider_reference  String?
+  payload_hash        String   @unique
+  result_code         Int
+  result_desc         String
+  amount              Decimal? @db.Decimal(10, 2)
+  phone_number        String?
+  outcome             String
+  created_at          DateTime @default(now())
+
+  payment payments? @relation(fields: [payment_id], references: [id], onDelete: SetNull)
+
+  @@index([checkout_request_id])
+  @@index([merchant_request_id])
+  @@index([payment_id])
+  @@map("mpesa_callback_events")
+}
+
+model C2bTransaction {
+  id                    Int                    @id @default(autoincrement())
+  payment_id            Int?
+  order_id              Int?
+  transaction_id        String
+  transaction_type      c2b_transaction_type
+  transaction_time      DateTime?
+  transaction_amount    Decimal                @db.Decimal(10, 2)
+  business_shortcode    String
+  bill_reference        String
+  phone_number          String?
+  provider_response     Json?
+  processing_status     c2b_transaction_status @default(RECEIVED)
+  reconciliation_reason String?
+  created_at            DateTime               @default(now())
+  updated_at            DateTime               @updatedAt
+
+  payment                payments?                  @relation(fields: [payment_id], references: [id], onDelete: SetNull)
+  order                  orders?                    @relation(fields: [order_id], references: [id], onDelete: SetNull)
+  reconciliationAttempts C2bReconciliationAttempt[]
+
+  @@index([bill_reference])
+  @@index([transaction_id])
+  @@index([payment_id])
+  @@index([order_id])
+  @@index([processing_status])
+  @@map("c2b_transactions")
+}
+
+model C2bReconciliationAttempt {
+  id                 Int      @id @default(autoincrement())
+  c2b_transaction_id Int
+  order_id           Int?
+  payment_id         Int?
+  evidence           String?
+  reason             String
+  outcome            String
+  attempted_by       Int?
+  created_at         DateTime @default(now())
+
+  c2bTransaction C2bTransaction @relation(fields: [c2b_transaction_id], references: [id], onDelete: Cascade)
+  order          orders?        @relation(fields: [order_id], references: [id], onDelete: SetNull)
+  payment        payments?      @relation(fields: [payment_id], references: [id], onDelete: SetNull)
+
+  @@index([c2b_transaction_id])
+  @@index([order_id])
+  @@index([payment_id])
+  @@map("c2b_reconciliation_attempts")
+}
+
+model MpesaReconciliationAttempt {
+  id                   Int       @id @default(autoincrement())
+  payment_id           Int
+  checkout_request_id  String
+  provider_result_code Int?
+  provider_result_desc String?
+  outcome              String
+  attempt_number       Int
+  next_attempt_at      DateTime?
+  created_at           DateTime  @default(now())
+
+  payment payments @relation(fields: [payment_id], references: [id], onDelete: Cascade)
+
+  @@index([payment_id])
+  @@index([checkout_request_id])
+  @@map("mpesa_reconciliation_attempts")
+}
 
 model shipments {
-  id              Int     @id @default(autoincrement())
+  id              Int             @id @default(autoincrement())
   order_id        Int
   address         String
   city            String
   phone           String
-  status shipment_status @default(PENDING)
-  tracking_number String @unique
-  created_at      DateTime @default(now())
+  status          shipment_status @default(PENDING)
+  tracking_number String          @unique
+  created_at      DateTime        @default(now())
 
   orders orders @relation(fields: [order_id], references: [id], onDelete: Cascade)
 
@@ -336,14 +511,13 @@ model shipments {
   @@index([status])
 }
 
-
 model product_images {
-  id         Int     @id @default(autoincrement())
+  id         Int       @id @default(autoincrement())
   product_id Int
   image_url  String
-  is_main    Boolean @default(false)
-  position   Int @default(0)
-  created_at DateTime @default(now())
+  is_main    Boolean   @default(false)
+  position   Int       @default(0)
+  created_at DateTime  @default(now())
   deleted_at DateTime?
 
   products products @relation(fields: [product_id], references: [id], onDelete: Cascade)
@@ -351,15 +525,14 @@ model product_images {
   @@index([product_id])
 }
 
-
 model audit_logs {
-  id         Int      @id @default(autoincrement())
+  id         Int    @id @default(autoincrement())
   table_name String
   record_id  Int
   action     String
 
   changed_by Int?
-  users users? @relation(fields: [changed_by], references: [id])
+  users      users? @relation(fields: [changed_by], references: [id])
 
   session_id String?
 

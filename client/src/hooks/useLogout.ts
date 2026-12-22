@@ -1,6 +1,7 @@
 // hooks/useLogout.ts
 import { useAppDispatch } from "../app/hooks";
 import { logout } from "../features/auth/authSlice";
+import { clearPermissions } from "../features/auth/permissionSlice";
 import { useNavigate } from "react-router-dom";
 
 export const useLogout = () => {
@@ -9,6 +10,7 @@ export const useLogout = () => {
 
   const handleLogout = () => {
     dispatch(logout());
+    dispatch(clearPermissions());
 
     // optional cleanup if you use localStorage
     localStorage.removeItem("token");

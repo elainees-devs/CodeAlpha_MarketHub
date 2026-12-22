@@ -67,6 +67,7 @@ export interface IProduct {
   category: ICategory;
   subcategory_id: number | null;
   subcategory: ISubcategory | null;
+  vendor_id: number | null;
   created_at: Date;
   deleted_at: Date | null;
 }
@@ -104,6 +105,11 @@ export interface ICartItem {
 export interface IOrder {
   id: number;
   user_id: number;
+  checkout_idempotency_key?: string | null;
+  subtotal: number;
+  discount: number;
+  tax: number;
+  shipping: number;
   total: number;
   status: OrderStatus;
   shipping_address: string;
@@ -128,10 +134,14 @@ export interface IOrderItem {
 export interface IPayment {
   id: number;
   order_id: number;
+  customer_id?: number;
   provider: PaymentProvider;
   amount: number;
   status: PaymentStatus
   transaction_ref: string;
+  c2b_payment_reference?: string;
+  c2b_paybill_number?: string;
+  c2b_amount?: number;
   attempt_count: number;
   created_at: Date;
 }
@@ -178,11 +188,36 @@ export interface IUserRole {
 export interface IUserPermission {
   user_id: number;
   permission_id: number;
+  expires_at: Date | null;
+  reason: string | null;
+  granted_by: number | null;
+  created_at: Date;
 }
 
 export interface IRolePermission {
   role_id: number;
   permission_id: number;
+  expires_at: Date | null;
+  reason: string | null;
+  granted_by: number | null;
+  created_at: Date;
+}
+
+export interface IPermissionAuditLog {
+  id: string;
+  actor_user_id: number | null;
+  target_user_id: number | null;
+  target_role_id: number | null;
+  action: "GRANT" | "REVOKE" | "DENY_PERMISSION" | "DENY_OWNERSHIP";
+  resource_type: string;
+  resource_id: string | null;
+  permission: string | null;
+  reason: string | null;
+  ip_address: string | null;
+  user_agent: string | null;
+  status: "SUCCESS" | "FAILURE";
+  details: Record<string, unknown> | null;
+  timestamp: Date;
 }
 
 export interface IAuthUser {

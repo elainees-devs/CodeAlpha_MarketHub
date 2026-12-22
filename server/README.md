@@ -13,10 +13,10 @@ A robust, modular E-commerce backend built with Node.js, Express, TypeScript, an
 - Discount management (percentage/fixed, vendor-linked)
 - Role & permission management (RBAC)
 - Audit logging for key actions
-- Shipments and payment records (basic CRUD, no real payment integration)
+- Shipments and payment records with M-Pesa STK initiation and callback processing
 - Soft deletion for most entities
 - Admin/staff/vendor/user roles with granular access
-- **Note:** Payments and real-time features are not implemented
+- **Note:** Real-time websocket features are not implemented
 
 ---
 
@@ -90,6 +90,7 @@ A robust, modular E-commerce backend built with Node.js, Express, TypeScript, an
 ## 🧠 Key Design Idea
 
 The system uses a modular, layered architecture:
+
 - **Controllers** handle HTTP requests and responses.
 - **Services** encapsulate business logic and interact with the database via Prisma.
 - **Middlewares** enforce authentication, validation, and role-based access.
@@ -104,6 +105,33 @@ git clone https://github.com/elainees-devs/CodeAlpha_MarketHub.git
 cd CodeAlpha_MarketHub/server
 npm install
 cp .env.example .env   # Set your environment variables
+```
+
+Recommended payment environment variables:
+
+```env
+# M-Pesa payment integration
+MPESA_ENVIRONMENT=sandbox
+MPESA_CONSUMER_KEY=your_consumer_key
+MPESA_CONSUMER_SECRET=your_consumer_secret
+MPESA_SHORTCODE=your_shortcode
+MPESA_PASSKEY=your_passkey
+MPESA_CALLBACK_URL=https://your-domain/api/payments/callback/mpesa
+
+# M-Pesa C2B Paybill URL registration (separate from STK callback)
+MPESA_C2B_CONFIRMATION_URL=https://your-domain/api/payments/callback/mpesa/c2b/confirmation
+MPESA_C2B_VALIDATION_URL=https://your-domain/api/payments/callback/mpesa/c2b/validation
+MPESA_C2B_RESPONSE_TYPE=Completed
+MPESA_C2B_EXTERNAL_VALIDATION_ENABLED=false
+
+# Callback admission controls (configure at least one in production)
+# Send this header with all callbacks: x-mpesa-callback-secret
+MPESA_CALLBACK_SECRET=replace_with_a_long_random_secret
+# Comma-separated exact IPs or IPv4 CIDR ranges
+MPESA_CALLBACK_ALLOWED_IPS=196.201.214.200,196.201.214.206,196.201.213.114
+
+# Legacy fallback callback token check
+MPESA_CALLBACK_TOKEN=optional_plain_token
 ```
 
 ---
@@ -126,7 +154,7 @@ Example for `seed.sql`:
 
 ```sql
 INSERT INTO users (name, email, password_hash) VALUES
-	('Test User', 'test@example.com', '$2a$10$...'); -- bcrypt hash
+  ('Test User', 'test@example.com', '$2a$10$...'); -- bcrypt hash
 ```
 
 Adjust fields as needed for your schema. Then run:
@@ -142,10 +170,10 @@ This will insert your test users and allow you to authenticate and test the API 
 ## ▶️ Running the Server
 
 - **Development:**  
-	`npm run dev`
+  `npm run dev`
 
 - **Production:**  
-	`npm run build && npm start`
+  `npm run build && npm start`
 
 ---
 
@@ -197,9 +225,18 @@ This will insert your test users and allow you to authenticate and test the API 
 - `GET    /api/orders/:id` — Get order by ID (auth)
 - `GET    /api/orders/user/:user_id` — Get user orders (auth)
 - `POST   /api/orders/` — Create order (auth)
+- `POST   /api/orders/checkout/quote` — Calculate current checkout pricing (auth)
 - `POST   /api/orders/checkout` — Checkout (auth)
 - `PATCH  /api/orders/:id` — Update order (admin/staff)
 - `PATCH  /api/orders/:id/cancel` — Cancel order (auth)
+
+Checkout pricing uses current PostgreSQL product prices and active product discounts. Pricing is recalculated server-side for both the quote and the persisted order.
+
+- `CHECKOUT_SHIPPING_FEE`: flat shipping charge in KES. It defaults to `0`.
+- `CHECKOUT_FREE_SHIPPING_THRESHOLD`: merchandise subtotal at or above which shipping is free. It defaults to `0` (disabled).
+- `CHECKOUT_TAX_RATE`: percentage tax rate applied to the discounted merchandise subtotal. It defaults to `0`.
+
+The previous client-only `KES 5` value was a placeholder and is not a real shipping charge. It is not applied. The quote and final order both use the server environment rules, and the final order stores the complete pricing breakdown in `subtotal`, `discount`, `tax`, `shipping`, and `total`.
 
 ### Discounts
 
@@ -220,8 +257,22 @@ This will insert your test users and allow you to authenticate and test the API 
 - `GET    /api/payments/:id` — Get payment by ID (admin/staff)
 - `GET    /api/payments/user/:user_id` — Get user payments (admin/staff)
 - `POST   /api/payments/order/:order_id` — Create payment for order (auth)
+- `GET    /api/payments/order/:order_id/status` — Get latest payment status for an order (auth + owner)
+- `POST   /api/payments/callback/mpesa` — Receive M-Pesa STK Push callback webhook
+- `POST   /api/payments/callback/mpesa/c2b/validation` — Receive C2B validation callbacks
+- `POST   /api/payments/callback/mpesa/c2b/confirmation` — Receive C2B confirmation callbacks
+
+In production, callback admission requires `MPESA_CALLBACK_SECRET` and/or `MPESA_CALLBACK_ALLOWED_IPS`. When both are configured, both checks must pass. The secret must be sent as `x-mpesa-callback-secret`. No callback authentication controls means callback requests fail with `503` in production.
+- `POST   /api/payments/c2b/register-url` — Register C2B confirmation and validation URLs (admin only)
 - `PATCH  /api/payments/:id` — Update payment (auth)
 - `PATCH  /api/payments/:id/success` — Mark payment as success (auth)
+- `POST   /api/payments/:id/fail` — Mark payment as failed (auth)
+
+Callback verification rules:
+
+- If `MPESA_CALLBACK_SECRET` is set, the API validates `x-mpesa-signature` as an HMAC-SHA256 of the raw request body.
+- Header values in either `sha256=<hex>` or `<hex>` format are accepted.
+- If `MPESA_CALLBACK_SECRET` is not set, and `MPESA_CALLBACK_TOKEN` is set, the API falls back to exact header token comparison.
 
 ### Roles & Permissions
 

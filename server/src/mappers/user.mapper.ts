@@ -20,9 +20,11 @@ export type AuthEntity = {
   id: number;
   name: string;
   email: string;
-  roles: IRole[];
   created_at: Date;
   deleted_at: Date | null;
+  user_roles: Array<{
+    roles: IRole;
+  }>;
 };
 
 /**
@@ -68,11 +70,11 @@ export const mapAuthUser = (authUser: AuthEntity): IAuthUser => {
     id: authUser.id,
     name: authUser.name,
     email: authUser.email,
-    roles: authUser.roles.map((role) => ({
-      id: role.id,
-      name: role.name,
-      description: role.description,
-      created_at: role.created_at,
+    roles: authUser.user_roles.map((ur) => ({
+      id: ur.roles.id,
+      name: ur.roles.name,
+      description: ur.roles.description,
+      created_at: ur.roles.created_at,
     })),
   };
 };
@@ -86,5 +88,6 @@ export const mapAuthUserResponse = (authUser: AuthEntity): UserResponse => {
     name: authUser.name,
     email: authUser.email,
     created_at: authUser.created_at,
+    roles: authUser.user_roles.map((ur) => ur.roles.name),
   };
 };

@@ -1,6 +1,7 @@
 import { prisma, ApiError } from "../utils";
-import { order_status } from "@prisma/client";
+import { order_status, shipment_status } from "@prisma/client";
 import { Decimal } from "@prisma/client/runtime/library";
+import { randomUUID } from "crypto";
 
 import {
   OrderResponse,
@@ -10,8 +11,41 @@ import {
 
 import { mapOrder, OrderEntity } from "../mappers/order.mapper";
 import { auditLogService } from "./auditLog.service";
+import {
+  calculateCheckoutPricing,
+  CheckoutPricing,
+} from "../utils/checkoutPricing";
 
 class OrderService {
+  private aggregateCartItems(items: CreateOrderInput["cartItems"]): CreateOrderInput["cartItems"] {
+    const grouped = new Map<number, number>();
+
+    for (const item of items) {
+      grouped.set(item.product_id, (grouped.get(item.product_id) ?? 0) + item.quantity);
+    }
+
+    return Array.from(grouped.entries()).map(([product_id, quantity]) => ({
+      product_id,
+      quantity,
+    }));
+  }
+
+  private serializePricing(pricing: CheckoutPricing) {
+    return {
+      subtotal: Number(pricing.subtotal),
+      discount: Number(pricing.discount),
+      tax: Number(pricing.tax),
+      shipping: Number(pricing.shipping),
+      total: Number(pricing.total),
+      items: pricing.items.map((item) => ({
+        ...item,
+        unit_price: Number(item.unit_price),
+        subtotal: Number(item.subtotal),
+        discount: Number(item.discount),
+        total: Number(item.total),
+      })),
+    };
+  }
   // =====================================================
   // GET ORDER BY ID
   // =====================================================
@@ -42,6 +76,23 @@ class OrderService {
   // =====================================================
   // GET USER ORDERS
   // =====================================================
+  async getAllOrders(page = 1, limit = 10): Promise<{ data: OrderResponse[]; meta: { total: number; page: number; limit: number; totalPages: number } }> {
+    const skip = (page - 1) * limit;
+    const [orders, total] = await Promise.all([
+      prisma.orders.findMany({
+        orderBy: { created_at: "desc" },
+        skip,
+        take: limit,
+        include: { order_items: true },
+      }),
+      prisma.orders.count(),
+    ]);
+    return {
+      data: orders.map((order) => mapOrder(order as OrderEntity)),
+      meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
+    };
+  }
+
   async getUserOrders(
     user_id: number,
     page = 1,
@@ -213,12 +264,17 @@ class OrderService {
   async deleteOrder(
     id: number,
     changed_by?: number,
-    session_id?: string
+    session_id?: string,
+    allowNonPending: boolean = false
   ): Promise<void> {
     const exists = await prisma.orders.findUnique({ where: { id } });
 
     if (!exists) {
       throw new ApiError(404, "Order not found");
+    }
+
+    if (!allowNonPending && exists.status !== order_status.PENDING) {
+      throw new ApiError(400, "Only pending orders can be deleted");
     }
 
     await prisma.orders.delete({ where: { id } });
@@ -235,127 +291,179 @@ class OrderService {
   }
 
   // =====================================================
-  // PLACE ORDER (CHECKOUT)
+  // QUOTE CHECKOUT
   // =====================================================
- async placeOrder(data: CreateOrderInput): Promise<OrderResponse> {
-  return prisma.$transaction(async (tx) => {
-
-    const cartItems = data.cartItems;
-
-    // ==============================
-    // VALIDATION
-    // ==============================
-    if (!cartItems || cartItems.length === 0) {
-      throw new ApiError(400, "Cart is empty");
-    }
-
-    // ==============================
-    // FETCH PRODUCTS
-    // ==============================
-    const productIds = cartItems.map((i) => i.product_id);
-
-    const products = await tx.products.findMany({
+  async quoteCheckout(data: CreateOrderInput) {
+    const aggregatedCartItems = this.aggregateCartItems(data.cartItems);
+    const productIds = aggregatedCartItems.map((item) => item.product_id);
+    const products = await prisma.products.findMany({
       where: { id: { in: productIds } },
+      include: { discounts: true },
     });
+    const productMap = new Map(products.map((product) => [product.id, product]));
 
-    const productMap = new Map(products.map((p) => [p.id, p]));
-
-    let total = new Decimal(0);
-
-    const orderItems: {
-      product_id: number;
-      quantity: number;
-      price: Decimal;
-    }[] = [];
-
-    // ==============================
-    // PROCESS CART ITEMS
-    // ==============================
-    for (const item of cartItems) {
+    for (const item of aggregatedCartItems) {
       const product = productMap.get(item.product_id);
-
       if (!product) {
         throw new ApiError(404, `Product ${item.product_id} not found`);
       }
-
       if (product.stock < item.quantity) {
-        throw new ApiError(
-          400,
-          `Insufficient stock for ${product.name}`
-        );
+        throw new ApiError(400, `Insufficient stock for ${product.name}`);
       }
-
-      const price = new Decimal(product.price);
-      total = total.add(price.mul(item.quantity));
-
-      // decrement stock
-      await tx.products.update({
-        where: { id: product.id },
-        data: {
-          stock: {
-            decrement: item.quantity,
-          },
-        },
-      });
-
-      orderItems.push({
-        product_id: item.product_id,
-        quantity: item.quantity,
-        price: product.price,
-      });
     }
 
-    // ==============================
-    // CREATE ORDER
-    // ==============================
-    const order = await tx.orders.create({
-      data: {
-        user_id: data.user_id ?? null,
-        total,
-        status: order_status.PENDING,
-        shipping_address: data.shipping_address ?? null,
-        phone: data.phone ?? null,
-        customer_name: data.customer_name ?? null,
-        customer_email: data.customer_email ?? null,
-      },
-    });
+    return this.serializePricing(
+      calculateCheckoutPricing(aggregatedCartItems, products),
+    );
+  }
 
-    // ==============================
-    // CREATE ORDER ITEMS
-    // ==============================
-    await tx.order_items.createMany({
-      data: orderItems.map((i) => ({
-        ...i,
-        order_id: order.id,
-      })),
-    });
+  // =====================================================
+  // PLACE ORDER (CHECKOUT)
+  // =====================================================
+  async placeOrder(data: CreateOrderInput): Promise<OrderResponse> {
+    try {
+      return await prisma.$transaction(async (tx) => {
+        const aggregatedCartItems = this.aggregateCartItems(data.cartItems);
 
-    // ==============================
-    // OPTIONAL: CLEAN DB CART (safe fallback)
-    // ==============================
-    if (data.user_id) {
-      const cart = await tx.carts.findFirst({
-        where: { user_id: data.user_id },
-      });
+        if (data.checkout_idempotency_key && data.user_id) {
+          const existing = await tx.orders.findFirst({
+            where: {
+              user_id: data.user_id,
+              checkout_idempotency_key: data.checkout_idempotency_key,
+            },
+            include: { order_items: true },
+          });
+          if (existing) return mapOrder(existing as OrderEntity);
+        }
 
-      if (cart) {
-        await tx.cart_items.deleteMany({
-          where: { cart_id: cart.id },
+        const productIds = aggregatedCartItems.map((item) => item.product_id);
+        const products = await tx.products.findMany({
+          where: { id: { in: productIds } },
+          include: { discounts: true },
         });
+        const productMap = new Map(products.map((product) => [product.id, product]));
+
+        for (const item of aggregatedCartItems) {
+          const product = productMap.get(item.product_id);
+          if (!product) {
+            throw new ApiError(404, `Product ${item.product_id} not found`);
+          }
+        }
+
+        const pricing = calculateCheckoutPricing(aggregatedCartItems, products);
+        const orderItems = aggregatedCartItems.map((item) => ({
+          product_id: item.product_id,
+          quantity: item.quantity,
+          price: productMap.get(item.product_id)!.price,
+        }));
+
+        for (const item of aggregatedCartItems) {
+          const decremented = await tx.products.updateMany({
+            where: {
+              id: item.product_id,
+              stock: { gte: item.quantity },
+            },
+            data: {
+              stock: { decrement: item.quantity },
+            },
+          });
+
+          if (decremented.count !== 1) {
+            const product = productMap.get(item.product_id);
+            throw new ApiError(400, `Insufficient stock for ${product?.name ?? `product ${item.product_id}`}`);
+          }
+        }
+
+        const order = await tx.orders.create({
+          data: {
+            user_id: data.user_id ?? null,
+            checkout_idempotency_key: data.checkout_idempotency_key ?? null,
+            subtotal: pricing.subtotal,
+            discount: pricing.discount,
+            tax: pricing.tax,
+            shipping: pricing.shipping,
+            total: pricing.total,
+            status: order_status.PENDING,
+            shipping_address: data.shipping_address ?? null,
+            phone: data.phone ?? null,
+            customer_name: data.customer_name ?? null,
+            customer_email: data.customer_email ?? null,
+          },
+        });
+
+        await tx.order_items.createMany({
+          data: orderItems.map((item) => ({ ...item, order_id: order.id })),
+        });
+
+        if (data.shipping_address && data.city && data.phone) {
+          await tx.shipments.create({
+            data: {
+              order_id: order.id,
+              address: data.shipping_address,
+              city: data.city,
+              phone: data.phone,
+              status: shipment_status.PENDING,
+              tracking_number: `MKT-${randomUUID().slice(0, 8).toUpperCase()}`,
+            },
+          });
+        }
+
+        if (data.payment_method === "COD" && data.user_id) {
+          await tx.payments.create({
+            data: {
+              order_id: order.id,
+              customer_id: data.user_id,
+              provider: "COD",
+              amount: pricing.total,
+              currency: "KES",
+              status: "PENDING",
+              transaction_ref: `COD-${order.id}-${randomUUID()}`,
+              attempt_count: 1,
+            },
+          });
+          await tx.orders.update({
+            where: { id: order.id },
+            data: { status: order_status.CONFIRMED },
+          });
+        }
+
+        if (data.user_id) {
+          const cart = await tx.carts.findFirst({
+            where: { user_id: data.user_id },
+          });
+          if (cart) {
+            await tx.cart_items.deleteMany({ where: { cart_id: cart.id } });
+          }
+        }
+
+        const finalOrder = await tx.orders.findUnique({
+          where: { id: order.id },
+          include: { order_items: true },
+        });
+
+        return mapOrder(finalOrder as OrderEntity);
+      });
+    } catch (error: unknown) {
+      if (
+        data.checkout_idempotency_key &&
+        data.user_id &&
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        error.code === "P2002"
+      ) {
+        const existing = await prisma.orders.findFirst({
+          where: {
+            user_id: data.user_id,
+            checkout_idempotency_key: data.checkout_idempotency_key,
+          },
+          include: { order_items: true },
+        });
+        if (existing) return mapOrder(existing as OrderEntity);
       }
+      throw error;
     }
-
-    // ==============================
-    // FINAL ORDER FETCH
-    // ==============================
-    const finalOrder = await tx.orders.findUnique({
-      where: { id: order.id },
-      include: { order_items: true },
-    })
-
-    return mapOrder(finalOrder as OrderEntity);
-  });
-}
+  }
 }
 
 export const orderService = new OrderService();

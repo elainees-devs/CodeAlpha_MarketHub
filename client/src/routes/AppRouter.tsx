@@ -10,6 +10,7 @@ import Checkout from "../pages/Checkout";
 import OrderSuccess from "../pages/OrderSuccess";
 import ProtectedRoute from "./ProtectedRoute";
 import NotFound from "../pages/NotFound";
+import C2bReconciliation from "../pages/C2bReconciliation";
 
 const AppRoutes: React.FC = () => {
   return (
@@ -32,9 +33,18 @@ const AppRoutes: React.FC = () => {
       />
 
       <Route
+        path="/admin/c2b-reconciliation"
+        element={
+          <ProtectedRoute permissions={["VIEW_PAYMENTS", "PROCESS_PAYMENT"]} mode="all">
+            <C2bReconciliation />
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
         path="/order-success/:id"
         element={
-          <ProtectedRoute>
+          <ProtectedRoute permissions={["READ_ORDER"]}>
             <OrderSuccess />
           </ProtectedRoute>
         }

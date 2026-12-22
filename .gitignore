@@ -1,0 +1,59 @@
+# Repository metadata
+.implementation/
+
+# Dependencies
+node_modules/
+
+# Environment and secrets
+.env
+.env.*
+*.env
+*.env.*
+!*.env.example
+!.env.example
+
+# Generated and test output
+**/dist/
+**/dist-ssr/
+**/build/
+**/coverage/
+*.tsbuildinfo
+
+# Logs
+*.log
+**/logs/
+
+# IDE and editor files
+.vscode/
+.idea/
+*.code-workspace
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+.DS_Store
+Thumbs.db
+
+# Temporary and cache files
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+.cache/
+**/.cache/
+.tmp/
+**/.tmp/
+
+# Local databases
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+
+# Upload and runtime artifacts
+**/uploads/
+**/public/uploads/
+**/tmp/
