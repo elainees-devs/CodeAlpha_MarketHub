@@ -13,21 +13,26 @@ const C2bReconciliation: React.FC = () => {
   const [evidence, setEvidence] = useState("");
   const [reason, setReason] = useState("");
 
-  const load = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await c2bAdminService.list(status || undefined);
-      setTransactions(result.data);
-    } catch {
-      setError("Unable to load C2B transactions.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    void load();
+    let cancelled = false;
+
+    const loadTransactions = async () => {
+      setLoading(true);
+      setError(null);
+      try {
+        const result = await c2bAdminService.list(status || undefined);
+        if (!cancelled) setTransactions(result.data);
+      } catch {
+        if (!cancelled) setError("Unable to load C2B transactions.");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
+    void loadTransactions();
+    return () => {
+      cancelled = true;
+    };
   }, [status]);
 
   const reconcile = async () => {

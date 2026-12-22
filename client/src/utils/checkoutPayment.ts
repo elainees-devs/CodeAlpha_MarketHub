@@ -36,3 +36,8 @@ export const paymentStatusToCheckoutState = (
   if (status === "FAILED" || status === "CANCELLED") return "PAYMENT_FAILED";
   return "PAYMENT_PENDING";
 };
+
+export const shouldRotateRetryPaymentKey = (
+  hasPaymentKey: boolean,
+  state: CheckoutPaymentState,
+): boolean => !hasPaymentKey || state === "PAYMENT_FAILED";

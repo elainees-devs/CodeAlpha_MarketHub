@@ -3,6 +3,7 @@ import {
   isTerminalCheckoutPaymentStatus,
   paymentStatusToCheckoutState,
   shouldKeepPolling,
+  shouldRotateRetryPaymentKey,
 } from "./checkoutPayment";
 
 describe("Phase 6 Paybill checkout logic", () => {
@@ -35,5 +36,12 @@ describe("Phase 6 Paybill checkout logic", () => {
     expect(shouldKeepPolling("PAYMENT_PENDING", 2, 12)).toBe(true);
     expect(shouldKeepPolling("PAYMENT_UNKNOWN", 11, 12)).toBe(true);
     expect(shouldKeepPolling("PAYMENT_UNKNOWN", 12, 12)).toBe(false);
+  });
+
+  it("rotates payment idempotency key only for failed or missing attempts", () => {
+    expect(shouldRotateRetryPaymentKey(false, "PAYMENT_PENDING")).toBe(true);
+    expect(shouldRotateRetryPaymentKey(true, "PAYMENT_FAILED")).toBe(true);
+    expect(shouldRotateRetryPaymentKey(true, "PAYMENT_UNKNOWN")).toBe(false);
+    expect(shouldRotateRetryPaymentKey(true, "PAYMENT_PROCESSING")).toBe(false);
   });
 });

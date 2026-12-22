@@ -11,6 +11,7 @@ import type { ShipmentFormData } from "../features/shipment/types";
 import { paymentApi, type PaymentMethod } from "../services";
 import {
   paymentStatusToCheckoutState,
+  shouldRotateRetryPaymentKey,
   shouldKeepPolling,
   type CheckoutPaymentStatus,
 } from "../utils/checkoutPayment";
@@ -346,7 +347,7 @@ const Checkout: React.FC = () => {
       setLoading(true);
       setPaymentError(null);
       setPaymentState("PAYMENT_PROCESSING");
-      if (!paymentIdempotencyKeyRef.current || paymentState === "PAYMENT_FAILED") {
+      if (shouldRotateRetryPaymentKey(Boolean(paymentIdempotencyKeyRef.current), paymentState)) {
         paymentIdempotencyKeyRef.current = createIdempotencyKey("payment", createdOrderId);
       }
 

@@ -1285,7 +1285,7 @@ class PaymentService {
       });
 
       return this.c2bResult(0, "C2B Payment Accepted");
-    } catch (error) {
+    } catch {
       await this.recordC2bIncident(payloadHash, c2b, null, "C2B_CONFIRMATION_PROCESSING_FAILED");
       return this.c2bResult(1, "C2B payment rejected and quarantined");
     }
@@ -1326,7 +1326,7 @@ class PaymentService {
           outcome,
         });
       });
-    } catch (error) {
+    } catch {
       console.error("Unable to record C2B callback incident", { outcome, transId: c2b.TransID });
     }
   }
