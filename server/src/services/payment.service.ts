@@ -293,6 +293,12 @@ class PaymentService {
         orderBy: { created_at: "desc" },
       });
       if (unresolved) {
+        if (unresolved.status === payment_status.UNKNOWN) {
+          throw new ApiError(
+            409,
+            "This payment remains UNKNOWN; reconciliation must complete before another charge attempt",
+          );
+        }
         throw new ApiError(409, "This order already has an unresolved M-Pesa payment attempt");
       }
 
@@ -1823,6 +1829,15 @@ class PaymentService {
       payment.status === payment_status.REFUNDED
     ) {
       throw new ApiError(409, "A successful payment cannot be downgraded");
+    }
+    if (payment.status === payment_status.CANCELLED) {
+      throw new ApiError(409, "A cancelled payment cannot be changed to FAILED");
+    }
+    if (payment.status === payment_status.FAILED) {
+      return mapPayment(payment as PaymentEntity);
+    }
+    if (payment.status === payment_status.UNKNOWN) {
+      throw new ApiError(409, "UNKNOWN payments must be reconciled before changing status");
     }
 
     const updated = await prisma.payments.update({

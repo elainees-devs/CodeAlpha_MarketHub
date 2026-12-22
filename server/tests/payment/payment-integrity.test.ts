@@ -262,6 +262,57 @@ describe("Payment integrity Task 2", () => {
     expect(mockPrisma.payments.update).not.toHaveBeenCalled();
   });
 
+  it("does not change a CANCELLED payment to FAILED", async () => {
+    mockPrisma.payments.findUnique.mockResolvedValue({
+      id: 12,
+      provider: "MPESA",
+      status: "CANCELLED",
+    });
+
+    await expect(paymentService.failPayment(12)).rejects.toMatchObject({
+      statusCode: 409,
+      message: "A cancelled payment cannot be changed to FAILED",
+    });
+    expect(mockPrisma.payments.update).not.toHaveBeenCalled();
+    expect(mockPrisma.payments.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("does not manually fail an UNKNOWN payment", async () => {
+    mockPrisma.payments.findUnique.mockResolvedValue({
+      id: 13,
+      provider: "MPESA",
+      status: "UNKNOWN",
+      reconciliation_attempt_count: 2,
+    });
+
+    await expect(paymentService.failPayment(13)).rejects.toMatchObject({
+      statusCode: 409,
+      message: "UNKNOWN payments must be reconciled before changing status",
+    });
+    expect(mockPrisma.payments.update).not.toHaveBeenCalled();
+    expect(mockPrisma.payments.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("returns an already FAILED payment idempotently", async () => {
+    mockPrisma.payments.findUnique.mockResolvedValue({
+      id: 14,
+      order_id: 21,
+      customer_id: 7,
+      provider: "MPESA",
+      amount: { toNumber: () => 100 },
+      status: "FAILED",
+      transaction_ref: "checkout-14",
+      attempt_count: 1,
+      created_at: new Date(),
+    });
+
+    await expect(paymentService.failPayment(14)).resolves.toMatchObject({
+      id: 14,
+      status: "FAILED",
+    });
+    expect(mockPrisma.payments.update).not.toHaveBeenCalled();
+  });
+
   it("preserves COD operational failure handling", async () => {
     mockPrisma.payments.findUnique.mockResolvedValue({
       id: 12,
@@ -467,6 +518,153 @@ describe("Payment integrity Task 2", () => {
       idempotency_key: "payment-1234567890abcdef",
       user_id: 12,
     })).resolves.toMatchObject({ id: 30, status: "UNKNOWN" });
+  });
+
+  it("retries after an ambiguous network timeout with the same key and existing attempt", async () => {
+    const existing = {
+      id: 31,
+      order_id: 41,
+      customer_id: 13,
+      provider: "MPESA",
+      amount: { toString: () => "100.00", toNumber: () => 100 },
+      currency: "KES",
+      status: "UNKNOWN",
+      idempotency_key: "payment-networktimeout-1",
+      transaction_ref: "checkout-31",
+      checkout_request_id: "checkout-31",
+      attempt_count: 1,
+      created_at: new Date(),
+    };
+    const tx = {
+      $queryRaw: jest.fn(),
+      orders: { findUnique: jest.fn().mockResolvedValue({ id: 41, user_id: 13, status: "PENDING", total: { toString: () => "100.00" } }) },
+      payments: {
+        findFirst: jest.fn().mockResolvedValue(existing),
+      },
+    };
+
+    process.env.MPESA_CONSUMER_KEY = "test";
+    process.env.MPESA_CONSUMER_SECRET = "test";
+    process.env.MPESA_SHORTCODE = "174379";
+    process.env.MPESA_PASSKEY = "test";
+    process.env.MPESA_CALLBACK_URL = "https://example.test/callback";
+    mockPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<void>) => callback(tx));
+
+    await expect(paymentService.createPayment(41, {
+      provider: "MPESA",
+      phone: "254712345678",
+      idempotency_key: "payment-networktimeout-1",
+      user_id: 13,
+    })).resolves.toMatchObject({ id: 31, status: "UNKNOWN" });
+  });
+
+  it("repeated Pay while PENDING returns the existing attempt without a new STK initiation", async () => {
+    const existing = {
+      id: 34,
+      order_id: 44,
+      customer_id: 16,
+      provider: "MPESA",
+      amount: { toString: () => "100.00", toNumber: () => 100 },
+      currency: "KES",
+      status: "PENDING",
+      idempotency_key: "payment-repeat-click-1",
+      transaction_ref: "checkout-34",
+      checkout_request_id: null,
+      attempt_count: 1,
+      created_at: new Date(),
+    };
+    const tx = {
+      $queryRaw: jest.fn(),
+      orders: { findUnique: jest.fn().mockResolvedValue({ id: 44, user_id: 16, status: "PENDING", total: { toString: () => "100.00" } }) },
+      payments: { findFirst: jest.fn().mockResolvedValue(existing) },
+    };
+
+    mockPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<void>) => callback(tx));
+
+    await expect(paymentService.createPayment(44, {
+      provider: "MPESA",
+      phone: "254712345678",
+      idempotency_key: "payment-repeat-click-1",
+      user_id: 16,
+    })).resolves.toMatchObject({ id: 34, status: "PENDING" });
+
+    expect(mockAxios.post).not.toHaveBeenCalled();
+  });
+
+  it("completed order rejects another payment attempt with a different key", async () => {
+    const tx = {
+      $queryRaw: jest.fn(),
+      orders: { findUnique: jest.fn().mockResolvedValue({ id: 45, user_id: 17, status: "CONFIRMED", total: { toString: () => "100.00" } }) },
+      payments: {
+        findFirst: jest.fn().mockImplementation(async (args: any) => {
+          if (args.where.idempotency_key) return null;
+          return { id: 35, status: "COMPLETED", provider: "MPESA", order_id: 45 };
+        }),
+      },
+    };
+
+    mockPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<void>) => callback(tx));
+
+    await expect(paymentService.createPayment(45, {
+      provider: "MPESA",
+      phone: "254712345678",
+      idempotency_key: "payment-after-completed-1",
+      user_id: 17,
+    })).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it("rejects a duplicate provider receipt for another payment", async () => {
+    mockPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<void>) => callback({
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      payments: {
+        findUnique: jest.fn()
+          .mockResolvedValueOnce({
+            id: 36,
+            order_id: 46,
+            customer_id: 18,
+            provider: "MPESA",
+            currency: "KES",
+            amount: { toString: () => "100.00" },
+            status: "PROCESSING",
+            transaction_ref: "checkout-36",
+            checkout_request_id: "checkout-36",
+            merchant_request_id: null,
+            provider_reference: null,
+            orders: { user_id: 18, total: { toString: () => "100.00" } },
+          })
+          .mockResolvedValueOnce({ id: 36, status: "PROCESSING" }),
+        findFirst: jest.fn().mockResolvedValue({ id: 99, provider_reference: "RPT-DUPLICATE" }),
+        update: jest.fn(),
+      },
+      orders: { update: jest.fn() },
+    }));
+
+    mockPrisma.payments.findFirst
+      .mockResolvedValueOnce({
+        id: 36,
+        order_id: 46,
+        customer_id: 18,
+        provider: "MPESA",
+        currency: "KES",
+        amount: { toString: () => "100.00" },
+        status: "PROCESSING",
+        transaction_ref: "checkout-36",
+        checkout_request_id: "checkout-36",
+        orders: { user_id: 18, total: { toString: () => "100.00" } },
+      })
+      .mockResolvedValueOnce({ id: 99, provider_reference: "RPT-DUPLICATE" });
+
+    await expect(paymentService.handleMpesaCallback({
+      Body: { stkCallback: {
+        CheckoutRequestID: "checkout-36",
+        ResultCode: 0,
+        ResultDesc: "Success",
+        CallbackMetadata: { Item: [
+          { Name: "Amount", Value: 100 },
+          { Name: "MpesaReceiptNumber", Value: "RPT-DUPLICATE" },
+        ] },
+      } },
+    })).rejects.toMatchObject({ statusCode: 409 });
   });
 
   it("rejects reuse of an idempotency key for different payment details", async () => {
