@@ -4,6 +4,7 @@ import {
   RegisterSchema,
   LoginSchema,
   ChangePasswordSchema,
+  RefreshTokenSchema,
   verifyTokenSchema,
 } from "../schemas/auth.schema";
 import { validate, authenticateMiddleware } from "../middlewares";
@@ -59,8 +60,8 @@ router.patch(
 // REFRESH TOKEN
 router.post(
   "/refresh",
-  authenticateMiddleware,
   tokenRefreshLimiter,
+  validate(RefreshTokenSchema),
   (req, res, next) =>
     authController.refreshToken(req, res, next),
 );

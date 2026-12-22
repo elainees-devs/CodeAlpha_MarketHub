@@ -1,4 +1,11 @@
-import { ApiError, generateToken, prisma } from "../utils";
+import {
+  ApiError,
+  generateRefreshToken,
+  generateToken,
+  hashRefreshToken,
+  prisma,
+  verifyRefreshToken,
+} from "../utils";
 import bcrypt from "bcryptjs";
 import {
   RegisterInput,
@@ -89,10 +96,29 @@ class AuthService {
       email: user.email,
       roles,
     });
+    const refreshToken = generateRefreshToken({
+      id: user.id,
+      email: user.email,
+      roles,
+    });
+    const decodedRefreshToken = verifyRefreshToken(refreshToken);
+
+    if (!decodedRefreshToken?.exp) {
+      throw new ApiError(500, "Unable to create refresh token");
+    }
+
+    await prisma.refresh_tokens.create({
+      data: {
+        token: hashRefreshToken(refreshToken),
+        user_id: user.id,
+        expires_at: new Date(decodedRefreshToken.exp * 1000),
+      },
+    });
 
     return {
       user: mapAuthUserResponse(user as unknown as AuthEntity),
       token,
+      refreshToken,
     };
   }
   // =====================================================
@@ -139,48 +165,68 @@ class AuthService {
   // =====================================================
   // REFRESH TOKEN
   // =====================================================
-  async refreshToken(
-    user_id: number
-  ): Promise<UserResponse & { token: string }> {
-    const user = await prisma.users.findUnique({
-      where: { id: user_id },
-      include: this.userInclude,
-    });
-
-    if (!user) {
-      throw new ApiError(404, "User not found");
+  async refreshToken(refreshToken: string): Promise<{
+    user: UserResponse;
+    token: string;
+    refreshToken: string;
+  }> {
+    const payload = verifyRefreshToken(refreshToken);
+    if (!payload) {
+      throw new ApiError(401, "Invalid or expired refresh token");
     }
 
-    // Check if account is deleted
-    if (user.deleted_at !== null) {
-      throw new ApiError(403, "Cannot refresh token for deleted account");
-    }
+    return prisma.$transaction(async (tx) => {
+      const revoked = await tx.refresh_tokens.deleteMany({
+        where: {
+          token: hashRefreshToken(refreshToken),
+          user_id: payload.id,
+          expires_at: { gt: new Date() },
+        },
+      });
 
-    // Generate new JWT token
-    const userResponse = mapAuthUserResponse(user as unknown as AuthEntity);
-    const newToken = generateToken({
-      id: user.id,
-      email: user.email,
-      roles: userResponse.roles,
+      if (revoked.count !== 1) {
+        throw new ApiError(401, "Refresh token has been revoked or already used");
+      }
+
+      const user = await tx.users.findUnique({
+        where: { id: payload.id },
+        include: this.userInclude,
+      });
+      if (!user || user.deleted_at !== null) {
+        throw new ApiError(401, "User is no longer active");
+      }
+
+      const userResponse = mapAuthUserResponse(user as unknown as AuthEntity);
+      const token = generateToken({
+        id: user.id,
+        email: user.email,
+        roles: userResponse.roles,
+      });
+      const nextRefreshToken = generateRefreshToken({
+        id: user.id,
+        email: user.email,
+        roles: userResponse.roles,
+      });
+      const decodedRefreshToken = verifyRefreshToken(nextRefreshToken);
+
+      if (!decodedRefreshToken?.exp) {
+        throw new ApiError(500, "Unable to create refresh token");
+      }
+
+      await tx.refresh_tokens.create({
+        data: {
+          token: hashRefreshToken(nextRefreshToken),
+          user_id: user.id,
+          expires_at: new Date(decodedRefreshToken.exp * 1000),
+        },
+      });
+
+      return {
+        user: userResponse,
+        token,
+        refreshToken: nextRefreshToken,
+      };
     });
-
-    // Store refresh token in database for tracking and revocation
-    // Calculate expiration (24 hours from now)
-    const expiresAt = new Date();
-    expiresAt.setHours(expiresAt.getHours() + 24);
-
-    await prisma.refresh_tokens.create({
-      data: {
-        token: newToken,
-        user_id: user.id,
-        expires_at: expiresAt,
-      },
-    });
-
-    return {
-      ...userResponse,
-      token: newToken,
-    };
   }
 
   // =====================================================

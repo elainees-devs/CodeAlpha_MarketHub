@@ -73,11 +73,9 @@ class AuthApi {
   // REFRESH TOKEN
   async refreshToken() {
     const refreshToken = localStorage.getItem("refresh_token");
-    const accessToken = localStorage.getItem("access_token");
+    if (!refreshToken) throw new Error("No refresh token");
 
-    const res = await apiClient.post("/auth/refresh", { refreshToken }, {
-      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
-    });
+    const res = await apiClient.post("/auth/refresh", { refreshToken });
 
     const payload = res.data?.data ?? res.data;
     const token = payload.token ?? payload.accessToken;

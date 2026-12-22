@@ -4,8 +4,10 @@ import {
   RegisterInput,
   LoginInput,
   ChangePasswordInput,
+  RefreshTokenInput,
   VerifyTokenInput,
 } from "../schemas";
+import { verifyToken } from "../utils";
 
 class AuthController {
   // =====================================================
@@ -44,6 +46,7 @@ class AuthController {
         data: {
           user: result.user,
           token: result.token,
+          refreshToken: result.refreshToken,
         },
       });
     } catch (error) {
@@ -103,22 +106,13 @@ class AuthController {
   // =====================================================
   async refreshToken(req: Request, res: Response, next: NextFunction) {
     try {
-      const userId = (req as any).user!.id;
-
-      const result = await authService.refreshToken(userId);
+      const data: RefreshTokenInput = req.body;
+      const result = await authService.refreshToken(data.refreshToken);
 
       return res.status(200).json({
         success: true,
         message: "Token refreshed successfully",
-        data: {
-          user: {
-            id: result.id,
-            name: result.name,
-            email: result.email,
-            roles: result.roles,
-          },
-          token: result.token,
-        },
+        data: result,
       });
     } catch (error) {
       next(error);
@@ -133,12 +127,7 @@ class AuthController {
       const data: VerifyTokenInput = req.body;
       const { token } = data;
 
-      // Extract payload by using the middleware logic
-      // For public endpoint, we need to verify manually
-      const decoded = require("jsonwebtoken").verify(
-        token,
-        process.env.JWT_SECRET
-      );
+      const decoded = verifyToken(token);
 
       if (!decoded) {
         return res.status(401).json({

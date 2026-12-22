@@ -1,6 +1,5 @@
 import { Request, Response, NextFunction } from "express";
-import jwt from "jsonwebtoken";
-import { prisma } from "../utils";
+import { prisma, verifyToken } from "../utils";
 import { IRole } from "../types/interfaces.types";
 
 // Extend the Express Request type to include the user
@@ -26,9 +25,10 @@ export const authenticateMiddleware = async (
       return res.status(401).json({ message: "Authentication token required" });
     }
 
-    const decoded = jwt.verify(token, process.env.JWT_SECRET as string) as {
-      id: number;
-    };
+    const decoded = verifyToken(token);
+    if (!decoded) {
+      return res.status(401).json({ message: "Invalid or expired token" });
+    }
 
     const user = await prisma.users.findUnique({
       where: { id: decoded.id },

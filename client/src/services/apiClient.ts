@@ -52,15 +52,19 @@ const refreshAccessToken = async (): Promise<string> => {
     const refreshToken = localStorage.getItem("refresh_token");
     if (!refreshToken) throw new Error("No refresh token");
 
-    const accessTokenForRefresh = localStorage.getItem("access_token") ?? "";
-    const response = await axios.post<{ data?: { token: string }; token?: string }>(
-      `${baseURL}/auth/refresh`,
-      { refreshToken },
-      { headers: { Authorization: `Bearer ${accessTokenForRefresh}` } }
-    );
+    const response = await axios.post<{
+      data?: { token: string; refreshToken: string };
+      token?: string;
+      refreshToken?: string;
+    }>(`${baseURL}/auth/refresh`, { refreshToken });
     const accessToken = response.data.data?.token ?? response.data.token ?? "";
-    if (!accessToken) throw new Error("Refresh returned no access token");
+    const nextRefreshToken =
+      response.data.data?.refreshToken ?? response.data.refreshToken;
+    if (!accessToken || !nextRefreshToken) {
+      throw new Error("Refresh returned incomplete credentials");
+    }
     localStorage.setItem("access_token", accessToken);
+    localStorage.setItem("refresh_token", nextRefreshToken);
     return accessToken;
   })();
 

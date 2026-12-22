@@ -19,11 +19,16 @@ export const ChangePasswordSchema = z.object({
     .regex(/[0-9]/, "Password must contain at least one number"),
 });
 
+export const RefreshTokenSchema = z.object({
+  refreshToken: z.string().min(1),
+});
+
 export const verifyTokenSchema = z.object({
   token: z.string(),
 });
 
-export type RegisterInput = z.infer<typeof RegisterSchema>; 
+export type RegisterInput = z.infer<typeof RegisterSchema>;
 export type LoginInput = z.infer<typeof LoginSchema>;
 export type ChangePasswordInput = z.infer<typeof ChangePasswordSchema>;
+export type RefreshTokenInput = z.infer<typeof RefreshTokenSchema>;
 export type VerifyTokenInput = z.infer<typeof verifyTokenSchema>;

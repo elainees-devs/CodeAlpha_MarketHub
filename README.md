@@ -165,7 +165,10 @@ VITE_API_URL=http://localhost:5000/api
 
 ```env
 DATABASE_URL=your_postgres_url
-JWT_SECRET=your_secret_key
+JWT_SECRET=your_access_token_secret
+REFRESH_TOKEN_SECRET=your_distinct_refresh_token_secret
+JWT_EXPIRES_IN=1h
+REFRESH_TOKEN_EXPIRES_IN=7d
 PORT=5000
 ```
 
