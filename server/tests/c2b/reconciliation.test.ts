@@ -169,6 +169,7 @@ describe("C2B reconciliation", () => {
     };
 
     const txPaymentsUpdate = jest.fn().mockResolvedValue({ ...payment, status: "SUCCESS", provider_reference: "TX-UNKNOWN-1" });
+    const txC2bUpdate = jest.fn().mockResolvedValue({ id: 1, processing_status: "PROCESSED" });
     const txOrdersUpdate = jest.fn().mockResolvedValue({ id: 41, status: "CONFIRMED" });
     const txReconciliationCreate = jest.fn().mockResolvedValue({ id: 1 });
 
@@ -176,6 +177,7 @@ describe("C2B reconciliation", () => {
       const tx = {
         c2bTransaction: {
           findFirst: jest.fn().mockResolvedValue(c2b),
+          update: txC2bUpdate,
         },
         $queryRaw: jest.fn().mockResolvedValue([]),
         payments: {
@@ -222,6 +224,15 @@ describe("C2B reconciliation", () => {
       where: { id: 41 },
       data: { status: "CONFIRMED" },
     });
+    expect(txC2bUpdate).toHaveBeenCalledWith({
+      where: { id: 1 },
+      data: expect.objectContaining({
+        payment_id: 12,
+        order_id: 41,
+        processing_status: "PROCESSED",
+        reconciliation_reason: "Verified unmatched C2B settlement for the selected order",
+      }),
+    });
     expect(txReconciliationCreate).toHaveBeenCalledWith({
       data: expect.objectContaining({
         c2b_transaction_id: 1,
@@ -235,6 +246,7 @@ describe("C2B reconciliation", () => {
   });
 
   it("records IDEMPOTENT_REPLAY when reconciliation is replayed for an already allocated transaction", async () => {
+    const txC2bUpdate = jest.fn().mockResolvedValue({ id: 5, processing_status: "PROCESSED" });
     const txPaymentsUpdate = jest.fn();
     const txOrdersUpdate = jest.fn();
     const txReconciliationCreate = jest.fn().mockResolvedValue({ id: 99 });
@@ -249,6 +261,7 @@ describe("C2B reconciliation", () => {
             bill_reference: "MH000052H1J2K3L4",
             processing_status: "FAILED",
           }),
+          update: txC2bUpdate,
         },
         $queryRaw: jest.fn().mockResolvedValue([]),
         payments: {
@@ -292,6 +305,15 @@ describe("C2B reconciliation", () => {
         order_id: 52,
         outcome: "IDEMPOTENT_REPLAY",
         attempted_by: 11,
+      }),
+    });
+    expect(txC2bUpdate).toHaveBeenCalledWith({
+      where: { id: 5 },
+      data: expect.objectContaining({
+        payment_id: 44,
+        order_id: 52,
+        processing_status: "PROCESSED",
+        reconciliation_reason: "Safe replay handling after prior successful allocation",
       }),
     });
     expect(txPaymentsUpdate).not.toHaveBeenCalled();

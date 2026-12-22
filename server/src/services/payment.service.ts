@@ -1628,6 +1628,15 @@ class PaymentService {
           finalizedForOrder.provider === payment_provider.MPESA_C2B &&
           finalizedForOrder.provider_reference === input.transactionId
         ) {
+          await tx.c2bTransaction.update({
+            where: { id: c2b.id },
+            data: {
+              payment_id: finalizedForOrder.id,
+              order_id: finalizedForOrder.order_id,
+              processing_status: c2b_transaction_status.PROCESSED,
+              reconciliation_reason: input.reason,
+            },
+          });
           await tx.c2bReconciliationAttempt.create({
             data: {
               c2b_transaction_id: c2b.id,
@@ -1730,6 +1739,15 @@ class PaymentService {
           paid_at: new Date(),
           reconciliation_reason: input.reason,
           failure_reason: null,
+        },
+      });
+      await tx.c2bTransaction.update({
+        where: { id: c2b.id },
+        data: {
+          payment_id: currentPayment.id,
+          order_id: order.id,
+          processing_status: c2b_transaction_status.PROCESSED,
+          reconciliation_reason: input.reason,
         },
       });
       await tx.orders.update({ where: { id: order.id }, data: { status: "CONFIRMED" } });
