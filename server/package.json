@@ -7,9 +7,9 @@
     "seed": "ts-node prisma/seed.ts"
   },
   "scripts": {
-    "test:unit": "jest tests/unit",
-    "test:integration": "jest tests/integration",
-    "test": "jest",
+    "test:unit": "jest --config jest.config.cjs tests/unit",
+    "test:integration": "jest --config jest.config.cjs tests/integration",
+    "test": "jest --config jest.config.cjs",
     "dev": "nodemon src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
