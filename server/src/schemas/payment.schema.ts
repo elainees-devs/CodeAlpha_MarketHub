@@ -62,7 +62,7 @@ export const C2bCallbackSchema = z.object({
   TransactionType: z.union([z.string(), z.number()]).transform((value) => String(value).trim()).refine((value) => value.length > 0),
   TransID: z.union([z.string(), z.number()]).transform((value) => String(value).trim()).refine((value) => /^[A-Z0-9][A-Z0-9-]{3,63}$/i.test(value)),
   TransTime: z.union([z.string(), z.number()]).transform((value) => String(value).trim()).refine((value) => /^\d{14}$/.test(value)),
-  TransAmount: z.union([z.string(), z.number()]).transform((value) => Number(value)).refine((value) => Number.isFinite(value) && value > 0 && value <= 100000000),
+  TransAmount: z.union([z.string(), z.number()]).transform((value) => Number(value)).refine((value) => Number.isFinite(value) && Number.isInteger(value) && value > 0 && value <= 100000000),
   BusinessShortCode: z.union([z.string(), z.number()]).transform((value) => String(value).trim()).refine((value) => /^\d{5,12}$/.test(value)),
   BillRefNumber: z.union([z.string(), z.number()]).transform((value) => String(value).trim()).refine((value) => /^[A-Z0-9][A-Z0-9_-]{0,63}$/i.test(value)),
   MSISDN: z.union([z.string(), z.number()]).transform((value) => String(value).trim()).refine((value) => /^\d{9,15}$/.test(value)).optional(),
@@ -103,7 +103,7 @@ export const PaymentResponseSchema = z.object({
 
 export const ManualC2bReconciliationSchema = z.object({
   order_id: z.number().int().positive(),
-  amount: z.number().positive(),
+  amount: z.number().int().positive().max(100000000),
   evidence: z.string().trim().min(3).max(2000),
   reason: z.string().trim().min(3).max(1000),
 });

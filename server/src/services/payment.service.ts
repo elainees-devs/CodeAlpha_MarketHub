@@ -1,5 +1,10 @@
 import { prisma, ApiError } from "../utils";
 import {
+  normalizeKesAmount,
+  kesAmountsMatch,
+  MpesaAmountError,
+} from "../utils/mpesaAmount";
+import {
   PaymentResponse,
   CreatePaymentInput,
   UpdatePaymentInput,
@@ -223,6 +228,17 @@ class PaymentService {
 
       const order = await tx.orders.findUnique({ where: { id: order_id } });
       if (!order) throw new ApiError(404, "Order not found");
+      let normalizedOrderAmount: number;
+      try {
+        normalizedOrderAmount = normalizeKesAmount(order.total);
+      } catch (error) {
+        throw new ApiError(
+          400,
+          error instanceof MpesaAmountError
+            ? `Invalid M-Pesa order amount: ${error.message}`
+            : "Invalid M-Pesa order amount",
+        );
+      }
       if (order.user_id !== data.user_id)
         throw new ApiError(
           403,
@@ -245,7 +261,7 @@ class PaymentService {
               ? payment_provider.MPESA_C2B
               : payment_provider.MPESA
           ) ||
-          Number(existingByKey.amount.toString()) !== Number(order.total.toString()) ||
+          !kesAmountsMatch(existingByKey.amount, normalizedOrderAmount) ||
           existingByKey.currency !== "KES"
         ) {
           throw new ApiError(409, "Idempotency-Key was already used for different payment details");
@@ -425,7 +441,18 @@ class PaymentService {
         Password: password,
         Timestamp: timestamp,
         TransactionType: "CustomerPayBillOnline",
-        Amount: Math.round(Number(amount.toString())),
+        Amount: (() => {
+          try {
+            return normalizeKesAmount(amount);
+          } catch (error) {
+            throw new ApiError(
+              400,
+              error instanceof MpesaAmountError
+                ? error.message
+                : "Invalid M-Pesa amount",
+            );
+          }
+        })(),
         PartyA: normalizedPhone,
         PartyB: process.env.MPESA_SHORTCODE,
         PhoneNumber: normalizedPhone,
@@ -874,9 +901,8 @@ class PaymentService {
         );
       }
       if (
-        !Number.isFinite(input.callbackAmount) ||
-        input.callbackAmount !== Number(payment.amount.toString()) ||
-        input.callbackAmount !== Number(payment.orders.total.toString())
+        !kesAmountsMatch(input.callbackAmount, payment.amount) ||
+        !kesAmountsMatch(input.callbackAmount, payment.orders.total)
       ) {
         throw new ApiError(
           400,
@@ -1449,10 +1475,22 @@ class PaymentService {
     }
 
     if (
-      !Number.isFinite(callbackAmount) ||
-      callbackAmount !== Number(payment.amount.toString()) ||
-      callbackAmount !== Number(payment.orders.total.toString())
+      !kesAmountsMatch(callbackAmount, payment.amount) ||
+      !kesAmountsMatch(callbackAmount, payment.orders.total)
     ) {
+      await this.recordCallbackEvent(prisma, {
+        paymentId: payment.id,
+        checkoutRequestId: stk.CheckoutRequestID,
+        merchantRequestId: stk.MerchantRequestID ?? null,
+        providerReference:
+          typeof receiptItem?.Value === "string" ? receiptItem.Value.trim() : null,
+        payloadHash,
+        resultCode: stk.ResultCode,
+        resultDesc: stk.ResultDesc,
+        amount: Number.isFinite(callbackAmount) ? callbackAmount : null,
+        phoneNumber: callbackPhone,
+        outcome: "QUARANTINED_STK_AMOUNT_MISMATCH",
+      });
       throw new ApiError(
         400,
         "M-Pesa callback amount does not match the order total",
@@ -1526,14 +1564,29 @@ class PaymentService {
 
       const order = await tx.orders.findUnique({ where: { id: input.orderId } });
       if (!order) throw new ApiError(404, "Order not found");
-      if (Number(order.total.toString()) !== input.amount) {
+      let normalizedOrderAmount: number;
+      let normalizedC2bAmount: number;
+      let normalizedInputAmount: number;
+      try {
+        normalizedOrderAmount = normalizeKesAmount(order.total);
+        normalizedC2bAmount = normalizeKesAmount(c2b.transaction_amount);
+        normalizedInputAmount = normalizeKesAmount(input.amount);
+      } catch (error) {
+        throw new ApiError(
+          400,
+          error instanceof MpesaAmountError
+            ? error.message
+            : "Invalid M-Pesa amount",
+        );
+      }
+      if (normalizedOrderAmount !== normalizedInputAmount) {
         throw new ApiError(400, "Transaction amount does not match the order total");
       }
 
       if (c2b.order_id && c2b.order_id !== input.orderId) {
         throw new ApiError(409, "C2B transaction is already tied to a different order");
       }
-      if (Number(c2b.transaction_amount.toString()) !== input.amount) {
+      if (normalizedC2bAmount !== normalizedInputAmount) {
         throw new ApiError(400, "Transaction amount does not match the C2B callback amount");
       }
 
