@@ -117,6 +117,118 @@ describe("Payment integrity Task 2", () => {
     }));
   });
 
+  it("recovers an abandoned pending MPESA attempt by initiating STK and moving to PROCESSING", async () => {
+    process.env.MPESA_CONSUMER_KEY = "test";
+    process.env.MPESA_CONSUMER_SECRET = "test";
+    process.env.MPESA_SHORTCODE = "174379";
+    process.env.MPESA_PASSKEY = "test";
+    process.env.MPESA_CALLBACK_URL = "https://example.test/callback";
+
+    mockPrisma.payments.findMany.mockResolvedValue([
+      {
+        id: 501,
+        order_id: 601,
+        status: "PENDING",
+        provider: "MPESA",
+        checkout_request_id: null,
+        merchant_request_id: null,
+        transaction_ref: "pending-ref-501",
+        created_at: new Date(Date.now() - 10 * 60 * 1000),
+      },
+    ]);
+
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      payments: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 501,
+          provider: "MPESA",
+          status: "PENDING",
+          checkout_request_id: null,
+          merchant_request_id: null,
+          created_at: new Date(Date.now() - 10 * 60 * 1000),
+          amount: { toString: () => "250.00" },
+          orders: { phone: "0712345678" },
+        }),
+        update: jest.fn().mockResolvedValue({ id: 501 }),
+      },
+    };
+
+    mockPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<void>) => callback(tx));
+    mockAxios.get.mockResolvedValue({ data: { access_token: "token" } });
+    mockAxios.post.mockResolvedValue({
+      data: {
+        MerchantRequestID: "merchant-501",
+        CheckoutRequestID: "checkout-501",
+      },
+    });
+    mockPrisma.payments.update.mockResolvedValue({ id: 501, status: "PROCESSING" });
+
+    await expect(paymentService.reconcileUnresolvedPayments()).resolves.toBe(1);
+
+    expect(tx.payments.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 501 },
+      data: expect.objectContaining({
+        status: "UNKNOWN",
+        reconciliation_reason: "Recovering abandoned pending M-Pesa initiation",
+      }),
+    }));
+    expect(mockPrisma.payments.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 501 },
+      data: expect.objectContaining({
+        status: "PROCESSING",
+        checkout_request_id: "checkout-501",
+        merchant_request_id: "merchant-501",
+      }),
+    }));
+  });
+
+  it("marks abandoned pending recovery as FAILED when payment data is invalid", async () => {
+    mockPrisma.payments.findMany.mockResolvedValue([
+      {
+        id: 502,
+        order_id: 602,
+        status: "PENDING",
+        provider: "MPESA",
+        checkout_request_id: null,
+        merchant_request_id: null,
+        transaction_ref: "pending-ref-502",
+        created_at: new Date(Date.now() - 10 * 60 * 1000),
+      },
+    ]);
+
+    const tx = {
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      payments: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 502,
+          provider: "MPESA",
+          status: "PENDING",
+          checkout_request_id: null,
+          merchant_request_id: null,
+          created_at: new Date(Date.now() - 10 * 60 * 1000),
+          amount: { toString: () => "250.00" },
+          orders: { phone: "" },
+        }),
+        update: jest.fn().mockResolvedValue({ id: 502 }),
+      },
+    };
+
+    mockPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<void>) => callback(tx));
+    mockPrisma.payments.update.mockResolvedValue({ id: 502, status: "FAILED" });
+
+    await expect(paymentService.reconcileUnresolvedPayments()).resolves.toBe(1);
+
+    expect(mockPrisma.payments.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 502 },
+      data: expect.objectContaining({
+        status: "FAILED",
+        reconciliation_reason: "Abandoned pending recovery failed due to invalid payment data",
+      }),
+    }));
+    expect(mockAxios.post).not.toHaveBeenCalled();
+  });
+
   it("rejects SUCCESS in generic payment updates", () => {
     expect(UpdatePaymentSchema.safeParse({ status: "SUCCESS" }).success).toBe(false);
   });

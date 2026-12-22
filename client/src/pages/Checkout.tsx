@@ -24,11 +24,12 @@ const POLL_INTERVAL_MS = 5000;
 const MAX_AUTO_POLL_ATTEMPTS = 12;
 
 type PersistedPaymentSession = {
-  orderId: number;
+  orderId?: number;
   paymentMethod: PaymentMethod;
   paymentPhone: string;
   checkoutKey: string;
   paymentKey?: string;
+  shipmentData?: ShipmentFormData;
   pollAttempts: number;
   updatedAt: number;
 };
@@ -44,7 +45,7 @@ const readPersistedSession = (): PersistedPaymentSession | null => {
     const raw = window.localStorage.getItem(CHECKOUT_PAYMENT_SESSION_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as PersistedPaymentSession;
-    if (!parsed || typeof parsed.orderId !== "number") return null;
+    if (!parsed || typeof parsed.checkoutKey !== "string") return null;
     return parsed;
   } catch {
     return null;
@@ -72,8 +73,9 @@ const Checkout: React.FC = () => {
   const [pricingLoading, setPricingLoading] = useState(false);
   const [pricingError, setPricingError] = useState<string | null>(null);
   const [pricing, setPricing] = useState<CheckoutPricing | null>(null);
-  const [step, setStep] = useState<Step>(initialPersistedSession ? "payment" : "review");
-  const [paymentState, setPaymentState] = useState<PaymentState>(initialPersistedSession ? "PAYMENT_PENDING" : "IDLE");
+  const hasRestorableOrder = typeof initialPersistedSession?.orderId === "number";
+  const [step, setStep] = useState<Step>(hasRestorableOrder ? "payment" : initialPersistedSession ? "details" : "review");
+  const [paymentState, setPaymentState] = useState<PaymentState>(hasRestorableOrder ? "PAYMENT_PENDING" : "IDLE");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(initialPersistedSession?.paymentMethod ?? "COD");
   const [createdOrderId, setCreatedOrderId] = useState<number | null>(initialPersistedSession?.orderId ?? null);
   const [paymentError, setPaymentError] = useState<string | null>(null);
@@ -86,7 +88,7 @@ const Checkout: React.FC = () => {
   const [autoPollCount, setAutoPollCount] = useState(() => Math.min(initialPersistedSession?.pollAttempts ?? 0, MAX_AUTO_POLL_ATTEMPTS));
   const [isCheckingStatus, setIsCheckingStatus] = useState(false);
 
-  const [shipmentData, setShipmentData] = useState<ShipmentFormData | null>(null);
+  const [shipmentData, setShipmentData] = useState<ShipmentFormData | null>(initialPersistedSession?.shipmentData ?? null);
 
   const placeOrderInFlightRef = useRef(false);
   const paymentInFlightRef = useRef(false);
@@ -99,18 +101,18 @@ const Checkout: React.FC = () => {
   }, [autoPollCount, paymentState]);
 
   const persistSession = useCallback((overrides?: Partial<PersistedPaymentSession>) => {
-    if (!createdOrderId) return;
     writePersistedSession({
-      orderId: createdOrderId,
+      orderId: createdOrderId ?? undefined,
       paymentMethod,
       paymentPhone,
       checkoutKey: checkoutIdempotencyKeyRef.current,
       paymentKey: paymentIdempotencyKeyRef.current ?? undefined,
+      shipmentData: shipmentData ?? undefined,
       pollAttempts: autoPollCount,
       updatedAt: Date.now(),
       ...overrides,
     });
-  }, [autoPollCount, createdOrderId, paymentMethod, paymentPhone]);
+  }, [autoPollCount, createdOrderId, paymentMethod, paymentPhone, shipmentData]);
 
   const checkPaymentStatus = useCallback(async (countAsAutoPoll: boolean) => {
     if (!createdOrderId || statusCheckInFlightRef.current) return;
@@ -244,6 +246,15 @@ const Checkout: React.FC = () => {
       const normalizedPhone = shipmentData.phone.trim();
       setPaymentPhone(normalizedPhone);
 
+      // Persist before the request so retries/reloads reuse the exact same checkout key.
+      persistSession({
+        orderId: undefined,
+        paymentMethod,
+        paymentPhone: normalizedPhone,
+        shipmentData,
+        pollAttempts: autoPollCount,
+      });
+
       const response = await orderApi.placeOrder({
         shipping_address: shipmentData.address,
         phone: normalizedPhone,
@@ -286,11 +297,13 @@ const Checkout: React.FC = () => {
         paymentPhone: normalizedPhone,
         checkoutKey: checkoutIdempotencyKeyRef.current,
         paymentKey: paymentIdempotencyKeyRef.current,
+        shipmentData,
         pollAttempts: 0,
         updatedAt: Date.now(),
       });
     } catch (error) {
       console.error(error);
+      setPaymentError("Checkout request could not be confirmed. Retry to recover the same order safely.");
       alert("Checkout failed");
     } finally {
       setLoading(false);

@@ -21,6 +21,12 @@ import { createHash, randomUUID } from "crypto";
 import axios from "axios";
 
 class PaymentService {
+  private getAbandonedPendingThresholdMs(): number {
+    const raw = Number(process.env.MPESA_PENDING_RECOVERY_THRESHOLD_MS ?? "120000");
+    if (!Number.isFinite(raw) || raw < 60_000) return 120_000;
+    return raw;
+  }
+
   private isPaymentReadPrivileged(roleNames: string[]): boolean {
     return roleNames.includes("ADMIN") || roleNames.includes("STAFF");
   }
@@ -446,25 +452,125 @@ class PaymentService {
   }
 
   async reconcileUnresolvedPayments(limit = 25): Promise<number> {
+    const abandonedCutoff = new Date(Date.now() - this.getAbandonedPendingThresholdMs());
+
     const due = await prisma.payments.findMany({
       where: {
         provider: payment_provider.MPESA,
-        status: { in: [payment_status.PROCESSING, payment_status.UNKNOWN] },
-        OR: [
-          { next_reconciliation_at: null },
-          { next_reconciliation_at: { lte: new Date() } },
-        ],
         reconciliation_attempt_count: { lt: 6 },
+        OR: [
+          {
+            status: { in: [payment_status.PROCESSING, payment_status.UNKNOWN] },
+            OR: [
+              { next_reconciliation_at: null },
+              { next_reconciliation_at: { lte: new Date() } },
+            ],
+          },
+          {
+            status: payment_status.PENDING,
+            checkout_request_id: null,
+            merchant_request_id: null,
+            created_at: { lte: abandonedCutoff },
+          },
+        ],
       },
       orderBy: { created_at: "asc" },
       take: limit,
     });
 
     for (const payment of due) {
+      if (payment.status === payment_status.PENDING) {
+        await this.recoverAbandonedPendingPayment(payment.id);
+        continue;
+      }
       await this.reconcileMpesaPayment(payment);
     }
 
     return due.length;
+  }
+
+  private async recoverAbandonedPendingPayment(paymentId: number): Promise<void> {
+    const recoveryContext = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM payments WHERE id = ${paymentId} FOR UPDATE`;
+
+      const current = await tx.payments.findUnique({
+        where: { id: paymentId },
+        include: { orders: true },
+      });
+
+      if (!current) return null;
+      if (current.provider !== payment_provider.MPESA) return null;
+      if (current.status !== payment_status.PENDING) return null;
+      if (current.checkout_request_id || current.merchant_request_id) return null;
+
+      const ageMs = Date.now() - current.created_at.getTime();
+      if (ageMs < this.getAbandonedPendingThresholdMs()) return null;
+
+      await tx.payments.update({
+        where: { id: current.id },
+        data: {
+          status: payment_status.UNKNOWN,
+          last_reconciliation_at: new Date(),
+          next_reconciliation_at: new Date(Date.now() + 5 * 60 * 1000),
+          reconciliation_reason: "Recovering abandoned pending M-Pesa initiation",
+        },
+      });
+
+      return {
+        id: current.id,
+        orderPhone: current.orders.phone,
+        amount: current.amount,
+      };
+    });
+
+    if (!recoveryContext) return;
+
+    try {
+      const mpesaPayment = await this.initiateMpesaStkPush(
+        { id: recoveryContext.id },
+        recoveryContext.orderPhone ?? undefined,
+        recoveryContext.amount,
+      );
+
+      await prisma.payments.update({
+        where: { id: recoveryContext.id },
+        data: {
+          status: payment_status.PROCESSING,
+          transaction_ref: mpesaPayment.checkoutRequestId,
+          merchant_request_id: mpesaPayment.merchantRequestId,
+          checkout_request_id: mpesaPayment.checkoutRequestId,
+          failure_reason: null,
+          reconciliation_reason: "Recovered abandoned pending initiation",
+        },
+      });
+    } catch (error: unknown) {
+      if (error instanceof ApiError && error.statusCode === 400) {
+        await prisma.payments.update({
+          where: { id: recoveryContext.id },
+          data: {
+            status: payment_status.FAILED,
+            failure_reason: error.message,
+            reconciliation_attempt_count: { increment: 1 },
+            last_reconciliation_at: new Date(),
+            next_reconciliation_at: null,
+            reconciliation_reason: "Abandoned pending recovery failed due to invalid payment data",
+          },
+        });
+        return;
+      }
+
+      await prisma.payments.update({
+        where: { id: recoveryContext.id },
+        data: {
+          status: payment_status.UNKNOWN,
+          failure_reason: "M-Pesa response was unavailable",
+          reconciliation_attempt_count: { increment: 1 },
+          last_reconciliation_at: new Date(),
+          next_reconciliation_at: new Date(Date.now() + 5 * 60 * 1000),
+          reconciliation_reason: "Abandoned pending recovery attempt was inconclusive",
+        },
+      });
+    }
   }
 
   private async reconcileMpesaPayment(payment: {
