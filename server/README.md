@@ -119,13 +119,16 @@ MPESA_PASSKEY=your_passkey
 MPESA_CALLBACK_URL=https://your-domain/api/payments/callback/mpesa
 
 # M-Pesa C2B Paybill URL registration (separate from STK callback)
-MPESA_C2B_CONFIRMATION_URL=https://your-domain/api/payments/c2b/confirmation
-MPESA_C2B_VALIDATION_URL=https://your-domain/api/payments/c2b/validation
+MPESA_C2B_CONFIRMATION_URL=https://your-domain/api/payments/callback/mpesa/c2b/confirmation
+MPESA_C2B_VALIDATION_URL=https://your-domain/api/payments/callback/mpesa/c2b/validation
 MPESA_C2B_RESPONSE_TYPE=Completed
 MPESA_C2B_EXTERNAL_VALIDATION_ENABLED=false
 
-# Callback verification (preferred)
-MPESA_CALLBACK_SECRET=shared_hmac_secret
+# Callback admission controls (configure at least one in production)
+# Send this header with all callbacks: x-mpesa-callback-secret
+MPESA_CALLBACK_SECRET=replace_with_a_long_random_secret
+# Comma-separated exact IPs or IPv4 CIDR ranges
+MPESA_CALLBACK_ALLOWED_IPS=196.201.214.200,196.201.214.206,196.201.213.114
 
 # Legacy fallback callback token check
 MPESA_CALLBACK_TOKEN=optional_plain_token
@@ -258,6 +261,8 @@ The previous client-only `KES 5` value was a placeholder and is not a real shipp
 - `POST   /api/payments/callback/mpesa` — Receive M-Pesa STK Push callback webhook
 - `POST   /api/payments/callback/mpesa/c2b/validation` — Receive C2B validation callbacks
 - `POST   /api/payments/callback/mpesa/c2b/confirmation` — Receive C2B confirmation callbacks
+
+In production, callback admission requires `MPESA_CALLBACK_SECRET` and/or `MPESA_CALLBACK_ALLOWED_IPS`. When both are configured, both checks must pass. The secret must be sent as `x-mpesa-callback-secret`. No callback authentication controls means callback requests fail with `503` in production.
 - `POST   /api/payments/c2b/register-url` — Register C2B confirmation and validation URLs (admin only)
 - `PATCH  /api/payments/:id` — Update payment (auth)
 - `PATCH  /api/payments/:id/success` — Mark payment as success (auth)
