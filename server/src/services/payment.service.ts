@@ -1043,8 +1043,8 @@ class PaymentService {
       return this.c2bResult(1, "Rejected - unknown or ineligible bill reference");
     }
     if (
-      parsed.data.TransAmount !== Number(payment.amount.toString()) ||
-      parsed.data.TransAmount !== Number(payment.orders.total.toString())
+      !kesAmountsMatch(parsed.data.TransAmount, payment.amount) ||
+      !kesAmountsMatch(parsed.data.TransAmount, payment.orders.total)
     ) {
       return this.c2bResult(1, "Rejected - amount mismatch");
     }
@@ -1101,7 +1101,7 @@ class PaymentService {
         if (existingReference) {
           const conflicting =
             existingReference.c2b_payment_reference !== billReference ||
-            Number(existingReference.amount.toString()) !== c2b.TransAmount;
+            !kesAmountsMatch(existingReference.amount, c2b.TransAmount);
           await this.recordC2bTransaction(tx, {
             paymentId: existingReference.id,
             orderId: existingReference.order_id,
@@ -1191,8 +1191,8 @@ class PaymentService {
           throw new ApiError(400, "C2B payment currency must be KES");
         }
         if (
-          c2b.TransAmount !== Number(payment.amount.toString()) ||
-          c2b.TransAmount !== Number(payment.orders.total.toString())
+          !kesAmountsMatch(c2b.TransAmount, payment.amount) ||
+          !kesAmountsMatch(c2b.TransAmount, payment.orders.total)
         ) {
           await this.recordC2bTransaction(tx, {
             paymentId: payment.id,
@@ -1564,6 +1564,13 @@ class PaymentService {
         include: { payment: true, order: true },
       });
       if (!c2b) throw new ApiError(404, "C2B transaction not found");
+      if (
+        c2b.processing_status !== c2b_transaction_status.UNKNOWN_REFERENCE &&
+        c2b.processing_status !== c2b_transaction_status.AMOUNT_MISMATCH &&
+        c2b.processing_status !== c2b_transaction_status.FAILED
+      ) {
+        throw new ApiError(409, "Only unmatched or failed C2B transactions can be manually reconciled");
+      }
 
       await tx.$queryRaw`SELECT id FROM c2b_transactions WHERE id = ${c2b.id} FOR UPDATE`;
       await tx.$queryRaw`SELECT id FROM orders WHERE id = ${input.orderId} FOR UPDATE`;
@@ -1640,8 +1647,15 @@ class PaymentService {
         where: {
           order_id: input.orderId,
           provider: payment_provider.MPESA_C2B,
-          c2b_payment_reference: c2b.bill_reference,
+          status: {
+            in: [
+              payment_status.PENDING,
+              payment_status.PROCESSING,
+              payment_status.UNKNOWN,
+            ],
+          },
         },
+        orderBy: { created_at: "desc" },
       });
       if (!payment) throw new ApiError(404, "Eligible C2B payment for this order/reference was not found");
 
@@ -1655,7 +1669,10 @@ class PaymentService {
       if (currentPayment.provider !== payment_provider.MPESA_C2B) {
         throw new ApiError(409, "C2B payment provider mismatch");
       }
-      if (currentPayment.c2b_payment_reference !== c2b.bill_reference) {
+      if (
+        c2b.processing_status !== c2b_transaction_status.UNKNOWN_REFERENCE &&
+        currentPayment.c2b_payment_reference !== c2b.bill_reference
+      ) {
         throw new ApiError(409, "C2B payment reference mismatch");
       }
 
@@ -1676,7 +1693,7 @@ class PaymentService {
       if (currentPayment.customer_id !== order.user_id) {
         throw new ApiError(409, "C2B payment customer does not match the order customer");
       }
-      if (Number(currentPayment.amount.toString()) !== input.amount) {
+      if (!kesAmountsMatch(currentPayment.amount, normalizedInputAmount)) {
         throw new ApiError(400, "Transaction amount does not match the C2B payment amount");
       }
 

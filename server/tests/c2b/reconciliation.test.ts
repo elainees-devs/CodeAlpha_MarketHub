@@ -111,6 +111,96 @@ describe("C2B reconciliation", () => {
     })).rejects.toMatchObject({ statusCode: 409 });
   });
 
+  it("rejects manual reconciliation for an already processed transaction", async () => {
+    mockPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<void>) => {
+      const tx = {
+        c2bTransaction: {
+          findFirst: jest.fn().mockResolvedValue({
+            id: 1,
+            transaction_id: "TX-1",
+            transaction_amount: { toString: () => "1250.00" },
+            bill_reference: "MH000041A1B2C3D4",
+            processing_status: "PROCESSED",
+          }),
+        },
+        $queryRaw: jest.fn().mockResolvedValue([]),
+        payments: { findFirst: jest.fn() },
+        orders: { findUnique: jest.fn(), update: jest.fn() },
+        c2bReconciliationAttempt: { create: jest.fn() },
+      };
+      await callback(tx);
+    });
+
+    await expect(paymentService.manuallyAllocateC2bTransaction({
+      transactionId: "TX-1",
+      orderId: 41,
+      amount: 1250,
+      evidence: "Provider settlement screenshot",
+      reason: "Duplicate manual allocation attempt",
+      changedBy: 7,
+    })).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it("manually reconciles an UNKNOWN_REFERENCE transaction to an eligible C2B payment on an explicit order", async () => {
+    const c2b = {
+      id: 1,
+      transaction_id: "TX-UNKNOWN-1",
+      transaction_amount: { toString: () => "1250.00" },
+      bill_reference: "UNKNOWNREF123456",
+      processing_status: "UNKNOWN_REFERENCE",
+      payment_id: null,
+      order_id: null,
+      transaction_type: "CONFIRMATION",
+      transaction_time: new Date(),
+      business_shortcode: "174379",
+      phone_number: "254700000000",
+      reconciliation_reason: "C2B payment could not be matched",
+      created_at: new Date(),
+    };
+    const payment = {
+      id: 12,
+      order_id: 41,
+      customer_id: 7,
+      provider: "MPESA_C2B",
+      c2b_payment_reference: "MH000041A1B2C3D4",
+      amount: { toString: () => "1250.00" },
+      currency: "KES",
+      status: "PROCESSING",
+    };
+
+    mockPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<void>) => {
+      const tx = {
+        c2bTransaction: {
+          findFirst: jest.fn().mockResolvedValue(c2b),
+        },
+        $queryRaw: jest.fn().mockResolvedValue([]),
+        payments: {
+          findFirst: jest.fn()
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce(payment),
+          findUnique: jest.fn().mockResolvedValue(payment),
+          update: jest.fn().mockResolvedValue({ ...payment, status: "SUCCESS", provider_reference: "TX-UNKNOWN-1" }),
+        },
+        orders: {
+          findUnique: jest.fn().mockResolvedValue({ id: 41, total: { toString: () => "1250.00" }, user_id: 7 }),
+          update: jest.fn().mockResolvedValue({ id: 41, status: "CONFIRMED" }),
+        },
+        c2bReconciliationAttempt: { create: jest.fn().mockResolvedValue({ id: 1 }) },
+      };
+      await callback(tx);
+    });
+
+    await expect(paymentService.manuallyAllocateC2bTransaction({
+      transactionId: "TX-UNKNOWN-1",
+      orderId: 41,
+      amount: 1250,
+      evidence: "Bank settlement and original Safaricom confirmation",
+      reason: "Verified unmatched C2B settlement for the selected order",
+      changedBy: 7,
+    })).resolves.toBeUndefined();
+  });
+
   it("rejects reconciliation when amount does not match the order", async () => {
     mockPrisma.$transaction.mockImplementation(async (callback: (tx: any) => Promise<void>) => {
       const tx = {
@@ -120,6 +210,7 @@ describe("C2B reconciliation", () => {
             transaction_id: "TX-1",
             transaction_amount: { toString: () => "1250.00" },
             bill_reference: "MH000041A1B2C3D4",
+            processing_status: "UNKNOWN_REFERENCE",
           }),
         },
         $queryRaw: jest.fn().mockResolvedValue([]),
