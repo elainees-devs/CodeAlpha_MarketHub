@@ -22,6 +22,7 @@ type PaymentState = "IDLE" | "PAYMENT_PENDING" | "PAYMENT_PROCESSING" | "PAYMENT
 const CHECKOUT_PAYMENT_SESSION_KEY = "checkout-payment-session-v1";
 const POLL_INTERVAL_MS = 5000;
 const MAX_AUTO_POLL_ATTEMPTS = 12;
+const CHECKOUT_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 
 type PersistedPaymentSession = {
   orderId?: number;
@@ -46,6 +47,8 @@ const readPersistedSession = (): PersistedPaymentSession | null => {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as PersistedPaymentSession;
     if (!parsed || typeof parsed.checkoutKey !== "string") return null;
+    if (typeof parsed.updatedAt !== "number") return null;
+    if (Date.now() - parsed.updatedAt > CHECKOUT_SESSION_TTL_MS) return null;
     return parsed;
   } catch {
     return null;
@@ -96,6 +99,12 @@ const Checkout: React.FC = () => {
   const checkoutIdempotencyKeyRef = useRef(initialPersistedSession?.checkoutKey ?? createIdempotencyKey("checkout"));
   const paymentIdempotencyKeyRef = useRef<string | null>(initialPersistedSession?.paymentKey ?? null);
 
+  const resetCheckoutSession = useCallback(() => {
+    clearPersistedSession();
+    checkoutIdempotencyKeyRef.current = createIdempotencyKey("checkout");
+    paymentIdempotencyKeyRef.current = null;
+  }, []);
+
   const canAutoPoll = useMemo(() => {
     return shouldKeepPolling(paymentState, autoPollCount, MAX_AUTO_POLL_ATTEMPTS);
   }, [autoPollCount, paymentState]);
@@ -142,7 +151,7 @@ const Checkout: React.FC = () => {
 
       if (payment.status === "SUCCESS" || payment.status === "COMPLETED") {
         setPaymentState("PAYMENT_SUCCESS");
-        clearPersistedSession();
+        resetCheckoutSession();
         dispatch(clearCart());
         navigate(`/order-success/${createdOrderId}`, {
           state: { paymentMethod, paymentStatus: payment.status, payment },
@@ -174,7 +183,7 @@ const Checkout: React.FC = () => {
       statusCheckInFlightRef.current = false;
       setIsCheckingStatus(false);
     }
-  }, [createdOrderId, dispatch, navigate, paymentMethod, persistSession]);
+  }, [createdOrderId, dispatch, navigate, paymentMethod, persistSession, resetCheckoutSession]);
 
   useEffect(() => {
     let cancelled = false;
@@ -223,9 +232,20 @@ const Checkout: React.FC = () => {
   }, [canAutoPoll, checkPaymentStatus, createdOrderId, step]);
 
   useEffect(() => {
-    if (!createdOrderId || step !== "payment") return;
-    persistSession();
-  }, [persistSession, createdOrderId, step]);
+    if (step === "payment" && createdOrderId) {
+      persistSession();
+      return;
+    }
+
+    if (!createdOrderId && (step === "details" || step === "confirm")) {
+      persistSession({
+        orderId: undefined,
+        paymentMethod,
+        paymentPhone,
+        shipmentData: shipmentData ?? undefined,
+      });
+    }
+  }, [persistSession, createdOrderId, step, paymentMethod, paymentPhone, shipmentData]);
 
   // ==============================
   // PLACE ORDER
@@ -278,10 +298,9 @@ const Checkout: React.FC = () => {
       }
 
       setCreatedOrderId(order.id);
-      checkoutIdempotencyKeyRef.current = checkoutIdempotencyKeyRef.current || createIdempotencyKey("checkout", order.id);
 
       if (paymentMethod === "COD") {
-        clearPersistedSession();
+        resetCheckoutSession();
         dispatch(clearCart());
         navigate(`/order-success/${order.id}`, { state: { order, paymentMethod: "COD", paymentStatus: "PENDING" } });
         return;
@@ -348,7 +367,7 @@ const Checkout: React.FC = () => {
 
       if (payment.status === "SUCCESS" || payment.status === "COMPLETED") {
         setPaymentState("PAYMENT_SUCCESS");
-        clearPersistedSession();
+        resetCheckoutSession();
         dispatch(clearCart());
         navigate(`/order-success/${createdOrderId}`, {
           state: { paymentMethod, paymentStatus: payment.status, payment },
