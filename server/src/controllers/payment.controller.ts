@@ -10,8 +10,13 @@ class PaymentController {
   async getPaymentById(req: Request, res: Response, next: NextFunction) {
     try {
       const id = Number(req.params.id);
+      const actor = (req as any).user;
+      const roleNames = (actor?.roles ?? []).map((role: any) => role.name);
 
-      const payment = await paymentService.getPaymentById(id);
+      const payment = await paymentService.getPaymentById(id, {
+        id: actor?.id,
+        roles: roleNames,
+      });
 
       return res.status(200).json({
         success: true,
@@ -29,12 +34,18 @@ class PaymentController {
   async getUserPayments(req: Request, res: Response, next: NextFunction) {
     try {
       const user_id = Number(req.params.user_id);
+      const actor = (req as any).user;
+      const roleNames = (actor?.roles ?? []).map((role: any) => role.name);
 
       const page = Number(req.query.page) || 1;
       const limit = Number(req.query.limit) || 10;
 
       const result = await paymentService.getUserPayments(
         user_id,
+        {
+          id: actor?.id,
+          roles: roleNames,
+        },
         page,
         limit
       );

@@ -31,7 +31,7 @@ router.get(
 // GET SINGLE CART ITEM
 // =====================================================
 router.get(
-  "/:item_id",
+  "/:id",
   authenticateMiddleware,
   (req, res, next) => cartItemController.getCartItemById(req, res, next)
 );
@@ -40,7 +40,7 @@ router.get(
 // UPDATE ITEM QUANTITY
 // =====================================================
 router.patch(
-  "/:item_id",
+  "/:id",
   authenticateMiddleware,
   validate(UpdateCartItemSchema),
   (req, res, next) => cartItemController.updateQuantity(req, res, next)
@@ -50,7 +50,7 @@ router.patch(
 // REMOVE ITEM FROM CART
 // =====================================================
 router.delete(
-  "/:item_id",
+  "/:id",
   authenticateMiddleware,
   (req, res, next) => cartItemController.deleteItem(req, res, next)
 );

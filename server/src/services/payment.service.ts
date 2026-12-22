@@ -21,6 +21,10 @@ import { createHash, randomUUID } from "crypto";
 import axios from "axios";
 
 class PaymentService {
+  private isPaymentReadPrivileged(roleNames: string[]): boolean {
+    return roleNames.includes("ADMIN") || roleNames.includes("STAFF");
+  }
+
   private async recordC2bTransaction(db: any, input: {
     paymentId: number | null;
     orderId: number | null;
@@ -90,13 +94,22 @@ class PaymentService {
   // =====================================================
   // GET PAYMENT BY ID
   // =====================================================
-  async getPaymentById(id: number): Promise<PaymentResponse> {
-    const payment = await prisma.payments.findUnique({
-      where: { id },
-    });
+  async getPaymentById(
+    id: number,
+    actor: { id: number; roles: string[] },
+  ): Promise<PaymentResponse> {
+    const privileged = this.isPaymentReadPrivileged(actor.roles);
+    const payment = privileged
+      ? await prisma.payments.findUnique({ where: { id } })
+      : await prisma.payments.findFirst({
+          where: {
+            id,
+            orders: { user_id: actor.id },
+          },
+        });
 
     if (!payment) {
-      throw new ApiError(404, "Payment not found");
+      throw new ApiError(privileged ? 404 : 403, privileged ? "Payment not found" : "Forbidden");
     }
 
     return mapPayment(payment as PaymentEntity);
@@ -107,6 +120,7 @@ class PaymentService {
   // =====================================================
   async getUserPayments(
     user_id: number,
+    actor: { id: number; roles: string[] },
     page = 1,
     limit = 10,
   ): Promise<{
@@ -118,6 +132,11 @@ class PaymentService {
       totalPages: number;
     };
   }> {
+    const privileged = this.isPaymentReadPrivileged(actor.roles);
+    if (!privileged && actor.id !== user_id) {
+      throw new ApiError(403, "Forbidden");
+    }
+
     const skip = (page - 1) * limit;
 
     const where = {

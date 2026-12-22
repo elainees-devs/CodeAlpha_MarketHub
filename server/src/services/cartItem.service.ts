@@ -10,6 +10,51 @@ import {
 import { auditLogService } from "./auditLog.service";
 
 class CartItemService {
+  private async getOrCreateUserCartId(userId: number): Promise<number> {
+    const existing = await prisma.carts.findFirst({
+      where: { user_id: userId },
+      select: { id: true },
+    });
+    if (existing) return existing.id;
+
+    try {
+      const created = await prisma.carts.create({
+        data: { user_id: userId },
+        select: { id: true },
+      });
+      return created.id;
+    } catch (error: any) {
+      if (error?.code !== "P2002") throw error;
+      const concurrent = await prisma.carts.findFirst({
+        where: { user_id: userId },
+        select: { id: true },
+      });
+      if (!concurrent) throw error;
+      return concurrent.id;
+    }
+  }
+
+  private async getUserCartId(userId: number): Promise<number | null> {
+    const existing = await prisma.carts.findFirst({
+      where: { user_id: userId },
+      select: { id: true },
+    });
+    return existing?.id ?? null;
+  }
+
+  private async getOwnedCartItem(itemId: number, userId: number) {
+    const item = await prisma.cart_items.findUnique({
+      where: { id: itemId },
+      include: { carts: { select: { user_id: true } } },
+    });
+
+    if (!item) throw new ApiError(404, "Cart item not found");
+    if (item.carts?.user_id !== userId) {
+      throw new ApiError(403, "Forbidden: cart item does not belong to this user");
+    }
+    return item;
+  }
+
   // =====================================================
   // ADD ITEM TO CART
   // =====================================================
@@ -18,7 +63,12 @@ class CartItemService {
   changed_by?: number,
   session_id?: string
 ): Promise<ICartItem> {
-  const { cart_id, product_id, quantity } = data;
+  if (!changed_by) {
+    throw new ApiError(401, "Unauthorized");
+  }
+
+  const { product_id, quantity } = data;
+  const cart_id = await this.getOrCreateUserCartId(changed_by);
 
   // =====================================================
   // GET PRODUCT STOCK
@@ -100,8 +150,16 @@ class CartItemService {
   // GET ALL ITEMS IN CART
   // =====================================================
   async getCartItems(cart_id: number): Promise<ICartItem[]> {
+    if (!cart_id) {
+      throw new ApiError(401, "Unauthorized");
+    }
+
     const items = await prisma.cart_items.findMany({
-      where: { cart_id },
+      where: {
+        carts: {
+          user_id: cart_id,
+        },
+      },
       orderBy: { created_at: "desc" },
     });
 
@@ -117,13 +175,11 @@ class CartItemService {
     changed_by?: number,
     session_id?: string
   ): Promise<ICartItem> {
-    const existing = await prisma.cart_items.findUnique({
-      where: { id: item_id },
-    });
-
-    if (!existing) {
-      throw new ApiError(404, "Cart item not found");
+    if (!changed_by) {
+      throw new ApiError(401, "Unauthorized");
     }
+
+    const existing = await this.getOwnedCartItem(item_id, changed_by);
 
     const updated = await prisma.cart_items.update({
       where: { id: item_id },
@@ -153,9 +209,17 @@ class CartItemService {
     changed_by?: number,
     session_id?: string
   ): Promise<void> {
+    if (!changed_by) {
+      throw new ApiError(401, "Unauthorized");
+    }
+
+    const cartId = await this.getUserCartId(changed_by);
+    if (!cartId) {
+      throw new ApiError(404, "Cart item not found");
+    }
     const existing = await prisma.cart_items.findFirst({
       where: {
-        cart_id: data.cart_id,
+        cart_id: cartId,
         product_id: data.product_id,
       },
     });
@@ -187,13 +251,11 @@ class CartItemService {
     changed_by?: number,
     session_id?: string
   ): Promise<void> {
-    const existing = await prisma.cart_items.findUnique({
-      where: { id: data.id },
-    });
-
-    if (!existing) {
-      throw new ApiError(404, "Cart item not found");
+    if (!changed_by) {
+      throw new ApiError(401, "Unauthorized");
     }
+
+    const existing = await this.getOwnedCartItem(data.id, changed_by);
 
     await prisma.cart_items.delete({
       where: { id: data.id },
@@ -214,12 +276,24 @@ class CartItemService {
   // CLEAR CART
   // =====================================================
   async clearCart(cart_id: number): Promise<void> {
+    if (!cart_id) {
+      throw new ApiError(401, "Unauthorized");
+    }
+
     const existingItems = await prisma.cart_items.findMany({
-      where: { cart_id },
+      where: {
+        carts: {
+          user_id: cart_id,
+        },
+      },
     });
 
     await prisma.cart_items.deleteMany({
-      where: { cart_id },
+      where: {
+        carts: {
+          user_id: cart_id,
+        },
+      },
     });
 
     // log each deletion (optional but correct for audit)
@@ -237,12 +311,20 @@ class CartItemService {
   // =====================================================
   // GET ITEM BY ID
   // =====================================================
-  async getCartItemById(item_id: number): Promise<ICartItem | null> {
+  async getCartItemById(item_id: number, changed_by?: number): Promise<ICartItem | null> {
+    if (!changed_by) {
+      throw new ApiError(401, "Unauthorized");
+    }
+
     const item = await prisma.cart_items.findUnique({
       where: { id: item_id },
+      include: { carts: { select: { user_id: true } } },
     });
 
     if (!item) return null;
+    if (item.carts?.user_id !== changed_by) {
+      throw new ApiError(403, "Forbidden: cart item does not belong to this user");
+    }
 
     return mapCartItem(item as CartItemEntity);
   }
