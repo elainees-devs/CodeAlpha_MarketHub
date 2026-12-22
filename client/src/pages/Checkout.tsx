@@ -355,7 +355,7 @@ const Checkout: React.FC = () => {
         provider: paymentMethod,
         phone: normalizedPaymentPhone,
       }, {
-        idempotencyKey: paymentIdempotencyKeyRef.current,
+        idempotencyKey: paymentIdempotencyKeyRef.current ?? undefined,
       });
 
       if (payment.provider === "MPESA_C2B" && payment.c2b_payment_reference) {
