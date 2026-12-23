@@ -50,7 +50,7 @@ export const CreateOrderSchema = z.object({
   customer_name: z.string().trim().min(1).optional(),
   customer_email: z.string().trim().email().optional(),
   city: z.string().trim().min(1).optional(),
-  payment_method: z.enum(["MPESA", "MPESA_C2B", "COD"]).optional(),
+  payment_method: z.enum(["MPESA", "COD"]).optional(),
 
   cartItems: z
     .array(

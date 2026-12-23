@@ -2,9 +2,6 @@ import { Decimal } from "@prisma/client/runtime/library";
 import { IPayment } from "../types/interfaces.types";
 import { payment_provider, payment_status } from "@prisma/client";
 
-/**
- * DB Entity (Prisma / raw DB type)
- */
 export type PaymentEntity = {
   id: number;
   order_id: number;
@@ -13,14 +10,13 @@ export type PaymentEntity = {
   amount: Decimal;
   status: payment_status;
   transaction_ref: string;
-  c2b_payment_reference?: string | null;
   attempt_count: number;
   created_at: Date;
+  paid_at?: Date | null;
+  cod_collected_by?: number | null;
+  cod_collected_at?: Date | null;
 };
 
-/**
- * Map DB Payment → API Payment (IPayment)
- */
 export const mapPayment = (payment: PaymentEntity): IPayment => {
   return {
     id: payment.id,
@@ -30,10 +26,10 @@ export const mapPayment = (payment: PaymentEntity): IPayment => {
     provider: payment.provider,
     status: payment.status,
     transaction_ref: payment.transaction_ref,
-    c2b_payment_reference: payment.c2b_payment_reference ?? undefined,
-    c2b_paybill_number: payment.provider === "MPESA_C2B" ? process.env.MPESA_SHORTCODE : undefined,
-    c2b_amount: payment.provider === "MPESA_C2B" ? payment.amount.toNumber() : undefined,
     attempt_count: payment.attempt_count,
     created_at: payment.created_at,
+    paid_at: payment.paid_at ?? undefined,
+    cod_collected_by: payment.cod_collected_by ?? undefined,
+    cod_collected_at: payment.cod_collected_at ?? undefined,
   };
 };

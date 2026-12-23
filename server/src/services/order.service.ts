@@ -421,10 +421,7 @@ class OrderService {
               attempt_count: 1,
             },
           });
-          await tx.orders.update({
-            where: { id: order.id },
-            data: { status: order_status.CONFIRMED },
-          });
+          // COD order is accepted but payment remains pending until cash is collected.
         }
 
         if (data.user_id) {

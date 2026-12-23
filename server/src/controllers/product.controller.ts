@@ -1,9 +1,9 @@
 import { Request, Response, NextFunction } from "express";
 import { productService } from "../services";
-import { ApiError } from "../utils";
+import { ApiError, toAppError } from "../utils";
 
 const toSingleString = (value: string | string[] | undefined): string => {
-  if (!value) throw new Error("Missing parameter");
+  if (!value) throw new ApiError(400, "Missing parameter");
   return Array.isArray(value) ? value[0] : value;
 };
 class ProductController {
@@ -40,7 +40,7 @@ class ProductController {
         meta: result.meta,
       });
     } catch (error) {
-      return next(new ApiError(500, (error as Error).message));
+      return next(toAppError(error, 500, "Failed to retrieve products"));
     }
   }
 
@@ -59,12 +59,7 @@ class ProductController {
         data: product,
       });
     } catch (error) {
-      return next(
-        new ApiError(
-          error instanceof ApiError ? error.statusCode : 404,
-          (error as Error).message
-        )
-      );
+      return next(toAppError(error, 500, "Failed to retrieve product"));
     }
   }
 
@@ -89,7 +84,7 @@ class ProductController {
         data: result,
       });
     } catch (error) {
-      return next(new ApiError(400, (error as Error).message));
+      return next(toAppError(error, 400, "Failed to create product"));
     }
   }
 
@@ -114,7 +109,7 @@ class ProductController {
         data: result,
       });
     } catch (error) {
-      return next(new ApiError(400, (error as Error).message));
+      return next(toAppError(error, 400, "Failed to update product"));
     }
   }
 
@@ -133,7 +128,7 @@ class ProductController {
         message: "Product deleted successfully",
       });
     } catch (error) {
-      return next(new ApiError(404, (error as Error).message));
+      return next(toAppError(error, 404, "Failed to delete product"));
     }
   }
 
@@ -159,7 +154,7 @@ class ProductController {
         data: result,
       });
     } catch (error) {
-      return next(new ApiError(400, (error as Error).message));
+      return next(toAppError(error, 400, "Failed to add product images"));
     }
   }
 

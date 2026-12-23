@@ -43,7 +43,7 @@ jest.mock("../../src/utils", () => {
       "PENDING", "PROCESSING", "UNKNOWN", "SUCCESS", "COMPLETED",
       "FAILED", "REFUNDED", "CANCELLED",
     ],
-      PAYMENT_PROVIDERS: ["MPESA", "MPESA_C2B", "STRIPE", "PAYPAL", "COD"],
+      PAYMENT_PROVIDERS: ["MPESA", "COD"],
     SHIPMENT_STATUS: ["PENDING", "SHIPPED", "DELIVERED", "CANCELLED"],
   };
 });

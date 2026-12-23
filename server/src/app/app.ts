@@ -3,6 +3,7 @@ import express from "express";
 import cors from "cors";
 import routes from "../routes";
 import { randomUUID } from "crypto";
+import { Prisma } from "@prisma/client";
 
 const app = express();
 const defaultOrigin = "http://localhost:5173";
@@ -68,16 +69,43 @@ app.use(
     err: any,
     req: express.Request,
     res: express.Response,
-    next: express.NextFunction
+    _next: express.NextFunction
   ) => {
-    console.error(err);
+    const isDbUnavailable =
+      err instanceof Prisma.PrismaClientInitializationError ||
+      err instanceof Prisma.PrismaClientRustPanicError ||
+      (err instanceof Prisma.PrismaClientKnownRequestError &&
+        ["P1001", "P1002", "P1003", "P1017"].includes(err.code)) ||
+      /can't reach database server|database server is not reachable|connection refused/i.test(
+        String(err?.message || "")
+      );
 
-    const statusCode = err?.statusCode || 500;
+    const statusCode = isDbUnavailable ? 503 : err?.statusCode || 500;
     const requestId = res.getHeader("x-request-id");
+
+    // Server-side diagnostic log (no secrets/credentials)
+    console.error("[api:error]", {
+      requestId,
+      method: req.method,
+      path: req.path,
+      statusCode,
+      name: err?.name,
+      code: err?.code,
+      message: err?.message,
+    });
+
+    const message = isDbUnavailable
+      ? "Database service unavailable"
+      : statusCode === 403
+        ? "Access denied"
+        : statusCode >= 500
+          ? "Internal Server Error"
+          : err?.message || "Request failed";
+
     res.status(statusCode).json({
       success: false,
-      message: statusCode === 403 ? "Access denied" : (err?.message || "An unexpected error occurred"),
-      ...(statusCode === 403 ? { requestId, timestamp: new Date().toISOString() } : {}),
+      message,
+      ...(requestId ? { requestId } : {}),
     });
   }
 );

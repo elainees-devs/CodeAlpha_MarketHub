@@ -16,7 +16,6 @@ import {
   type CheckoutPaymentStatus,
 } from "../utils/checkoutPayment";
 
-
 type Step = "review" | "details" | "confirm" | "payment";
 type PaymentState = "IDLE" | "PAYMENT_PENDING" | "PAYMENT_PROCESSING" | "PAYMENT_UNKNOWN" | "PAYMENT_SUCCESS" | "PAYMENT_FAILED";
 
@@ -78,17 +77,13 @@ const Checkout: React.FC = () => {
   const [pricingError, setPricingError] = useState<string | null>(null);
   const [pricing, setPricing] = useState<CheckoutPricing | null>(null);
   const hasRestorableOrder = typeof initialPersistedSession?.orderId === "number";
-  const [step, setStep] = useState<Step>(hasRestorableOrder ? "payment" : initialPersistedSession ? "details" : "review");
+  const [step, setStep] = useState<Step>("review");
   const [paymentState, setPaymentState] = useState<PaymentState>(hasRestorableOrder ? "PAYMENT_PENDING" : "IDLE");
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(initialPersistedSession?.paymentMethod ?? "COD");
   const [createdOrderId, setCreatedOrderId] = useState<number | null>(initialPersistedSession?.orderId ?? null);
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [paymentPhone, setPaymentPhone] = useState(initialPersistedSession?.paymentPhone ?? "");
-  const [c2bInstructions, setC2bInstructions] = useState<{
-    paybillNumber: string;
-    accountReference: string;
-    amount: number;
-  } | null>(null);
+
   const [autoPollCount, setAutoPollCount] = useState(() => Math.min(initialPersistedSession?.pollAttempts ?? 0, MAX_AUTO_POLL_ATTEMPTS));
   const [isCheckingStatus, setIsCheckingStatus] = useState(false);
 
@@ -142,13 +137,6 @@ const Checkout: React.FC = () => {
         return;
       }
 
-      if (payment.provider === "MPESA_C2B" && payment.c2b_payment_reference) {
-        setC2bInstructions({
-          paybillNumber: payment.c2b_paybill_number ?? "",
-          accountReference: payment.c2b_payment_reference,
-          amount: payment.c2b_amount ?? payment.amount,
-        });
-      }
 
       if (payment.status === "SUCCESS" || payment.status === "COMPLETED") {
         setPaymentState("PAYMENT_SUCCESS");
@@ -336,7 +324,7 @@ const Checkout: React.FC = () => {
     if (paymentMethod === "COD") return;
 
     const normalizedPaymentPhone = paymentPhone.trim();
-    if (paymentMethod === "MPESA" && !normalizedPaymentPhone) {
+    if (!normalizedPaymentPhone) {
       setPaymentState("PAYMENT_FAILED");
       setPaymentError("Enter the M-Pesa phone number to continue.");
       return;
@@ -352,19 +340,12 @@ const Checkout: React.FC = () => {
       }
 
       const payment = await paymentApi.createPayment(createdOrderId, {
-        provider: paymentMethod,
+        provider: "MPESA",
         phone: normalizedPaymentPhone,
       }, {
         idempotencyKey: paymentIdempotencyKeyRef.current ?? undefined,
       });
 
-      if (payment.provider === "MPESA_C2B" && payment.c2b_payment_reference) {
-        setC2bInstructions({
-          paybillNumber: payment.c2b_paybill_number ?? "",
-          accountReference: payment.c2b_payment_reference,
-          amount: payment.c2b_amount ?? payment.amount,
-        });
-      }
 
       if (payment.status === "SUCCESS" || payment.status === "COMPLETED") {
         setPaymentState("PAYMENT_SUCCESS");
@@ -397,7 +378,6 @@ const Checkout: React.FC = () => {
         setPaymentState("PAYMENT_UNKNOWN");
         setPaymentError("We are verifying your payment. Please do not initiate another payment.");
         // Preserve the original payment key so retry/polling reuses the same attempt.
-        persistSession({ paymentPhone: normalizedPaymentPhone, pollAttempts: 0 });
         persistSession({ paymentPhone: normalizedPaymentPhone, pollAttempts: 0 });
       } else {
         setPaymentState("PAYMENT_FAILED");
@@ -551,27 +531,13 @@ const Checkout: React.FC = () => {
 
           <div className="space-y-3">
             <p className="text-sm font-semibold">Payment Method</p>
-            <div className="grid gap-2 sm:grid-cols-3">
+            <div className="grid gap-2 sm:grid-cols-2">
               <button
                 type="button"
                 onClick={() => setPaymentMethod("MPESA")}
                 className={`border px-3 py-2 ${paymentMethod === "MPESA" ? "border-green-600 font-bold" : ""}`}
               >
                 M-Pesa
-              </button>
-              <button
-                type="button"
-                onClick={() => setPaymentMethod("MPESA_C2B")}
-                className={`border px-3 py-2 ${paymentMethod === "MPESA_C2B" ? "border-green-600 font-bold" : ""}`}
-              >
-                M-Pesa Paybill
-              </button>
-              <button
-                type="button"
-                disabled
-                className="border px-3 py-2 text-gray-400 cursor-not-allowed"
-              >
-                Card (not configured)
               </button>
               <button
                 type="button"
@@ -596,89 +562,51 @@ const Checkout: React.FC = () => {
           <h2 className="text-lg font-semibold">Complete Payment</h2>
           <p>Order #{createdOrderId} was created successfully.</p>
 
-          {paymentMethod === "MPESA_C2B" && (
-            <div className="border border-green-700 p-4 text-sm space-y-2">
-              <p className="font-semibold">Paybill payment instructions</p>
-              {c2bInstructions ? (
-                <>
-                  <p>Paybill Number: <strong>{c2bInstructions.paybillNumber}</strong></p>
-                  <p>Account Number: <strong>{c2bInstructions.accountReference}</strong></p>
-                  <p>Amount: <strong>KSh {c2bInstructions.amount.toLocaleString()}</strong></p>
-                  <ol className="list-decimal pl-5 space-y-1">
-                    <li>Open M-Pesa.</li>
-                    <li>Select Lipa na M-Pesa.</li>
-                    <li>Select Pay Bill.</li>
-                    <li>Enter the MarketHub Paybill number above.</li>
-                    <li>Enter the account/reference number above.</li>
-                    <li>Enter the exact order amount above.</li>
-                    <li>Enter your M-Pesa PIN and confirm.</li>
-                  </ol>
-                  <p className="font-medium">
-                    Your payment will be confirmed automatically once Safaricom notifies MarketHub.
-                  </p>
-                </>
-              ) : (
-                <p>Select "Create Paybill Payment" below to generate the account reference from the backend.</p>
-              )}
-            </div>
-          )}
-
           {paymentMethod === "MPESA" && (
-            <label className="block text-sm text-gray-700">
-              <span className="font-medium">M-Pesa phone</span>
-              <input
-                type="tel"
-                value={paymentPhone}
-                onChange={(event) => setPaymentPhone(event.target.value)}
-                placeholder="07XXXXXXXX or 2547XXXXXXXX"
-                className="mt-1 w-full border rounded-md px-3 py-2"
-              />
-            </label>
-          )}
+            <>
+              <label className="block text-sm text-gray-700">
+                <span className="font-medium">M-Pesa phone</span>
+                <input
+                  type="tel"
+                  value={paymentPhone}
+                  onChange={(event) => setPaymentPhone(event.target.value)}
+                  placeholder="07XXXXXXXX or 2547XXXXXXXX"
+                  className="mt-1 w-full border rounded-md px-3 py-2"
+                />
+              </label>
 
-          {paymentError && <p className="text-red-600">{paymentError}</p>}
-          {paymentState === "PAYMENT_PENDING" && paymentMethod === "MPESA_C2B" && (
-            <p className="text-amber-700">Payment pending. Waiting for confirmation from Safaricom.</p>
-          )}
-          {paymentState === "PAYMENT_PENDING" && paymentMethod !== "MPESA_C2B" && (
-            <p className="text-amber-700">Waiting for a payment provider response.</p>
-          )}
-          {paymentState === "PAYMENT_UNKNOWN" && (
-            <p className="text-amber-700">We are verifying your payment. Please do not initiate another payment.</p>
-          )}
-          {!canAutoPoll && paymentState !== "PAYMENT_SUCCESS" && (
-            <p className="text-sm text-gray-600">
-              Automatic payment checks are paused after {MAX_AUTO_POLL_ATTEMPTS} attempts. Use manual status checks below.
-            </p>
-          )}
+              {paymentError && <p className="text-red-600">{paymentError}</p>}
+              {paymentState === "PAYMENT_PENDING" && (
+                <p className="text-amber-700">STK Push sent. Check your phone and enter your M-Pesa PIN.</p>
+              )}
+              {paymentState === "PAYMENT_UNKNOWN" && (
+                <p className="text-amber-700">We are verifying your payment. Please do not initiate another payment.</p>
+              )}
+              {!canAutoPoll && paymentState !== "PAYMENT_SUCCESS" && (
+                <p className="text-sm text-gray-600">
+                  Automatic payment checks are paused after {MAX_AUTO_POLL_ATTEMPTS} attempts. Use manual status checks below.
+                </p>
+              )}
 
-          <button
-            type="button"
-            onClick={() => void checkPaymentStatus(false)}
-            disabled={isCheckingStatus || loading}
-            className="w-full py-3 rounded-md border border-gray-300 text-gray-800 disabled:bg-gray-100"
-          >
-            {isCheckingStatus ? "Checking Status..." : "Check Payment Status"}
-          </button>
+              <button
+                type="button"
+                onClick={() => void checkPaymentStatus(false)}
+                disabled={isCheckingStatus || loading}
+                className="w-full py-3 rounded-md border border-gray-300 text-gray-800 disabled:bg-gray-100"
+              >
+                {isCheckingStatus ? "Checking Status..." : "Check Payment Status"}
+              </button>
 
-          <button
-            type="button"
-            onClick={handlePayment}
-            disabled={
-              loading
-              || paymentState === "PAYMENT_PROCESSING"
-              || isCheckingStatus
-              || (paymentMethod === "MPESA_C2B" && Boolean(c2bInstructions))
-              || (paymentState === "PAYMENT_UNKNOWN" && paymentMethod === "MPESA_C2B")
-            }
-            className="w-full py-3 rounded-md bg-green-600 text-white disabled:bg-gray-400"
-          >
-            {loading
-              ? "Processing Payment..."
-              : paymentMethod === "MPESA_C2B"
-                ? "Create Paybill Payment"
-                : "Retry / Initiate Payment"}
-          </button>
+              <button
+                type="button"
+                onClick={handlePayment}
+                disabled={loading || paymentState === "PAYMENT_PROCESSING" || isCheckingStatus}
+                className="w-full py-3 rounded-md bg-green-600 text-white disabled:bg-gray-400"
+              >
+                {loading ? "Processing Payment..." : "Pay with M-Pesa"}
+              </button>
+            </>
+          )}
         </div>
       )}
     </div>

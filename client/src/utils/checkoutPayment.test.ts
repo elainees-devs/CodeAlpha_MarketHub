@@ -6,7 +6,7 @@ import {
   shouldRotateRetryPaymentKey,
 } from "./checkoutPayment";
 
-describe("Phase 6 Paybill checkout logic", () => {
+describe("Checkout payment logic", () => {
   it("maps pending, unknown, failed, cancelled, and success states consistently", () => {
     expect(paymentStatusToCheckoutState("PENDING")).toBe("PAYMENT_PENDING");
     expect(paymentStatusToCheckoutState("PROCESSING")).toBe("PAYMENT_PENDING");

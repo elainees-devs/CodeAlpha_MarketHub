@@ -41,9 +41,9 @@ const ProtectedRoute = ({ children, permissions = [], mode = "any" }: ProtectedR
     );
   }
 
-  if (permissionLoading || loadedUserId !== Number(user.id)) return null;
-
   if (permissions.length > 0) {
+    if (permissionLoading || loadedUserId !== Number(user.id)) return null;
+
     const allowed = mode === "all"
       ? permissions.every((permission) => available.includes(permission))
       : permissions.some((permission) => available.includes(permission));

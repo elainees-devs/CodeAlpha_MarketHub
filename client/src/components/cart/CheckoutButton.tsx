@@ -23,7 +23,7 @@ const CheckoutButton: React.FC<CheckoutButtonProps> = ({
 
     // NOT LOGGED IN → GO LOGIN
     if (!user) {
-      navigate("/login");
+      navigate("/login", { state: { from: { pathname: "/checkout" } } });
       return;
     }
 

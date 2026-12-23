@@ -137,13 +137,13 @@ export interface IPayment {
   customer_id?: number;
   provider: PaymentProvider;
   amount: number;
-  status: PaymentStatus
+  status: PaymentStatus;
   transaction_ref: string;
-  c2b_payment_reference?: string;
-  c2b_paybill_number?: string;
-  c2b_amount?: number;
   attempt_count: number;
   created_at: Date;
+  paid_at?: Date;
+  cod_collected_by?: number;
+  cod_collected_at?: Date;
 }
 
 export interface IShipment {

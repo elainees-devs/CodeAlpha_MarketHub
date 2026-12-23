@@ -1,5 +1,5 @@
 export { ROLES, PERMISSIONS, ORDER_STATUS, PAYMENT_STATUS, PAYMENT_PROVIDERS, SHIPMENT_STATUS, ROLE_PERMISSIONS } from './constants'
-export { ApiError } from './app-error';
+export { ApiError, isDatabaseUnavailableError, toAppError } from './app-error';
 export {
   generateToken,
   generateRefreshToken,

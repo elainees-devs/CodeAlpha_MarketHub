@@ -142,8 +142,11 @@ const OrderSuccess: React.FC = () => {
 
         <p className="mt-2">Order ID: #{order.id}</p>
         <p>Order status: {order.status}</p>
-        <p>Payment method: {paymentMethod === "COD" ? "Cash on Delivery" : paymentMethod}</p>
-        <p>Payment status: {paymentMethod === "COD" ? "PENDING" : (payment?.status ?? "PENDING")}</p>
+        <p>Payment method: {paymentMethod === "COD" ? "Cash on Delivery" : "M-Pesa"}</p>
+        <p>Payment status: {payment?.status ?? "PENDING"}</p>
+        {paymentMethod === "COD" && payment?.status !== "SUCCESS" && payment?.status !== "COMPLETED" && (
+          <p className="mt-2 text-amber-700">Pay with cash when your order is delivered. Staff will confirm collection.</p>
+        )}
         {payment?.transaction_ref && <p>Transaction reference: {payment.transaction_ref}</p>}
 
         <div className="mt-4 mx-auto max-w-sm space-y-2 text-left">

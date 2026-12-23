@@ -11,7 +11,6 @@ export {cartItemService} from "./cartItem.service";
 export {cartService} from "./cart.service";
 export {discountService} from "./discount.service";
 export {paymentService} from "./payment.service";
-export {c2bRegistrationService} from "./c2bRegistration.service";
 export {permissionService} from "./permission.service";
 export {rolePermissionService} from "./rolePermission.service";
 export {userPermissionService} from "./userPermission.service";

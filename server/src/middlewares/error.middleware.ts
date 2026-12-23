@@ -1,43 +1,55 @@
 import { Request, Response, NextFunction } from "express";
+import { Prisma } from "@prisma/client";
+import { isDatabaseUnavailableError } from "../utils";
 
 export const errorHandler = (
   err: any,
   req: Request,
   res: Response,
-  next: NextFunction
+  _next: NextFunction
 ) => {
-  const statusCode = err.statusCode || 500;
+  const dbUnavailable = isDatabaseUnavailableError(err);
+  const statusCode = dbUnavailable ? 503 : err.statusCode || 500;
   const timestamp = new Date().toISOString();
+  const requestId = res.getHeader("x-request-id");
 
   const isTest = process.env.NODE_ENV === "test";
 
-  // ======================
-  // LOGGING STRATEGY
-  // ======================
-
-  // No logs during tests (clean Jest output)
   if (!isTest) {
+    const logPayload = {
+      method: req.method,
+      path: req.path,
+      statusCode,
+      requestId,
+      name: err?.name,
+      code: err?.code,
+      message: err?.message,
+    };
     if (statusCode >= 500) {
-      console.error(
-        `[${timestamp}] [ERROR] ${req.method} ${req.path}: ${err.message}`
-      );
+      console.error(`[${timestamp}] [ERROR]`, logPayload);
     } else {
-      console.warn(
-        `[${timestamp}] [WARN] ${req.method} ${req.path}: ${err.message}`
-      );
+      console.warn(`[${timestamp}] [WARN]`, logPayload);
     }
 
     if (process.env.NODE_ENV === "development" && statusCode === 500) {
-      console.error(err.stack);
+      if (err?.stack) console.error(err.stack);
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.meta) {
+        console.error("Prisma meta:", err.meta);
+      }
     }
   }
 
-  // ======================
-  // RESPONSE
-  // ======================
+  const message = dbUnavailable
+    ? "Database service unavailable"
+    : statusCode === 403
+      ? "Access denied"
+      : statusCode >= 500
+        ? "Internal Server Error"
+        : err?.message || "Request failed";
+
   res.status(statusCode).json({
     success: false,
-    message: err.message || "Internal Server Error",
-    ...(process.env.NODE_ENV === "development" && { stack: err.stack }),
+    message,
+    ...(requestId ? { requestId } : {}),
   });
 };
